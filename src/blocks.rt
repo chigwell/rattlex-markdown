@@ -27,6 +27,7 @@ fn strip(l: &Line, n: usize) -> Line {
     if width > n {
         out.s = format!("{}{}", " ".repeat(width - n), out.s);
         out.column -= width - n;
+        out.virtual_spaces += width - n;
     }
     out
 }

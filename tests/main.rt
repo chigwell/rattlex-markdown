@@ -67,7 +67,22 @@ fn compare_markup_paths() {
     }
 }
 
+fn split_tab_offsets() {
+    let disk = Options { spool_threshold: 0, ..Options::default() };
+    for input in [">\tword\ncontinued", "- item\n\tword\ncontinued", ">\tword\r\ncontinued"] {
+        let doc = parse(input).unwrap();
+        doc.validate().unwrap();
+        assert_eq!(read(input.as_bytes(), disk).unwrap(), doc);
+        let word = doc.nodes.iter().find(|n| n.literal == "word").unwrap();
+        assert_eq!(&input[word.span.start_byte..word.span.end_byte], "word");
+        let next = input.find("continued").unwrap();
+        let br = doc.nodes.iter().find(|n| n.span.end_byte == next && n.kind == "softbreak").unwrap();
+        assert_eq!(br.span.start_byte, word.span.end_byte);
+    }
+}
+
 fn main() {
+    split_tab_offsets();
     compare_prose_paths();
     compare_markup_paths();
     let nested = parse("***β***").unwrap();

@@ -1,4 +1,5 @@
 use super::*;
+use rattlex_markdown_ast::{Event, Sink};
 use crate::syntax::*;
 use rattlex_html_entities::decode_one;
 use rattlex_unicode::{is_punctuation, is_whitespace};
@@ -463,17 +464,7 @@ impl Engine {
     }
     pub(super) fn inlines(&mut self, parent: usize, body: &[Line]) -> Result<(), String> {
         let mut joined = String::new();
-        let text = if body.len() == 1 {
-            body[0].s.as_str()
-        } else {
-            for (i, row) in body.iter().enumerate() {
-                if i > 0 {
-                    joined.push('\n');
-                }
-                joined.push_str(&row.s);
-            }
-            joined.as_str()
-        };
+        let text = inline_source(body, &mut joined);
         let tokens = self.tokenize(text)?;
         let mut parents = vec![parent];
         let mut line = 0;
@@ -590,5 +581,81 @@ impl Engine {
             }
         }
         Ok(())
+    }
+}
+
+// Reuse the same delimiter resolution, reference lookup and code normalization
+// when a paragraph needs the full tokenizer but no positions or editable nodes.
+fn inline_source<'a>(body: &'a [Line], joined: &'a mut String) -> &'a str {
+    if body.len() == 1 {
+        body[0].s.as_str()
+    } else {
+        for (i, row) in body.iter().enumerate() {
+            if i > 0 {
+                joined.push('\n');
+            }
+            joined.push_str(&row.s);
+        }
+        joined.as_str()
+    }
+}
+
+impl Engine {
+    pub(super) fn tokens_into<S: Sink>(
+        &self, body: &[Line], remaining: &mut usize, sink: &mut S,
+    ) -> bool {
+        let mut joined = String::new();
+        let text = inline_source(body, &mut joined);
+        if text.contains('\0') || text.contains("![") { return false; }
+        let Ok(tokens) = self.tokenize(text) else { return false; };
+        let mut stack: Vec<Node> = Vec::new();
+        for t in tokens {
+            let close = if t.kind == "end" { 1 } else { t.closes };
+            for _ in 0..close {
+                let Some(n) = stack.pop() else { return false; };
+                sink.event(Event::Leave(&n, false));
+            }
+            if t.kind == "end" { continue; }
+            // Images require the renderer's separate alt-text context.
+            if t.kind == "image" { return false; }
+            let count = match t.kind {
+                "delimiter" => t.opens.len() + if t.remaining == 0 { 0 } else { 1 },
+                "auto" => 2,
+                _ => 1,
+            };
+            if count > *remaining { return false; }
+            *remaining -= count;
+            match t.kind {
+                "text" => sink.event(Event::Text(&t.text)),
+                "code" => sink.event(Event::Code(&t.text)),
+                "auto" => sink.event(Event::Link(&t.text, &t.url, "")),
+                "delimiter" => {
+                    if t.remaining != 0 {
+                        sink.event(Event::Text(&text[t.begin..t.begin + t.remaining]));
+                    }
+                    for &width in t.opens.iter().rev() {
+                        let node = Node::new(if width == 2 { "strong" } else { "emph" });
+                        sink.event(Event::Enter(&node, false));
+                        stack.push(node);
+                    }
+                }
+                "link" => {
+                    let mut n = Node::new("link");
+                    n.url = t.url;
+                    n.title = t.title;
+                    sink.event(Event::Enter(&n, false));
+                    stack.push(n);
+                }
+                "html_inline" | "softbreak" | "linebreak" => {
+                    let mut n = Node::new(t.kind);
+                    n.literal = t.text;
+                    sink.event(Event::Enter(&n, false));
+                    sink.event(Event::Leave(&n, false));
+                }
+                _ => return false,
+            }
+            if stack.len() > self.options.max_depth { return false; }
+        }
+        stack.is_empty()
     }
 }

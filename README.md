@@ -102,8 +102,9 @@ fn main() {
 
 The parser borrows text from ordinary paragraphs and headings. For lists,
 quotes and fences it can reuse the block tree while skipping inline nodes.
-Ambiguous inline syntax, images, reference links, GFM and extensions can
-require the full tree. The sink buffers output privately, so a retry cannot
+For nesting and late references the ordinary tokenizer can feed the same
+sink. Images, GFM and extensions can require the full tree. The sink
+buffers output privately, so a retry cannot
 duplicate a prefix on stdout. Conversion still waits for EOF. Use `finish()`
 to obtain editable nodes and source positions.
 

@@ -23,6 +23,10 @@ fn event_checks() {
             "- item\n- [two words](javascript:bad)\n\n> quote\n> hello",
             "Open [x](<a b?c=1&amp;d=2> \"a&amp;b\") then ` code `.",
             "First\n\n<div>raw</div>\n\nNext\n\n```js\n<code>\n```",
+            "Prior\n\nSee [late].\n\n[late]: /url",
+            "Prior\n\n*two\nlines*",
+            "Prior\n\nA ***nested*** span",
+            "A [**nested** link](javascript:bad) plus <b>x</b> and &amp;.",
             &format!("{}🍺[label](url) {}>\"text\"", long, long),
         ] {
             let doc = rattlex_markdown::parse(input).unwrap();
@@ -35,18 +39,20 @@ fn event_checks() {
             }
         }
         for input in [
-            "Prior\n\nSee [late].\n\n[late]: /url",
             "Prior\n\n![alt](x)\n",
-            "Prior\n\n*two\nlines*",
-            "Prior\n\nA ***nested*** span",
+            "Prior\n\n![<b> *nested* & text](javascript:bad)",
+            "Prior\n\nText with \0 here",
         ] {
             let (s, visited) = converted(input, opts, true, true, false).unwrap();
             assert!(!visited);
             assert_eq!(s, rattlex_markdown_html::render(&rattlex_markdown::parse(input).unwrap(), true));
         }
-        for input in ["x **b**", "- a\n- b", "a [b c](d)", "a\n\nb", "a\nz"] {
+        for input in [
+            "x **b**", "- a\n- b", "a [b c](d)", "a\n\nb", "a\nz",
+            "a [*b*](d)", "a ***b***", "a &amp; b", "<http://example.com>",
+        ] {
             for max_nodes in 0..15 {
-                for max_depth in 0..2 {
+                for max_depth in 0..4 {
                     let options = Options { max_nodes, max_depth, ..opts };
                     let mut p = Parser::new(options);
                     p.feed(input.as_bytes()).unwrap();

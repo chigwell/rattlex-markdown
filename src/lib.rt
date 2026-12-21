@@ -3,11 +3,11 @@
 mod blocks;
 mod events;
 mod extensions;
-pub use events::Output;
 mod inline;
 mod kernel;
 mod plain;
 mod syntax;
+pub use events::Output;
 use rattlex_markdown_ast::{Document, Node, Span};
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
@@ -160,6 +160,7 @@ impl Parser {
                     lines.push(Line {
                         s: s.to_string(),
                         offset,
+                        virtual_spaces: 0,
                         number: lines.len() + 1,
                         column: 1,
                         lazy: false,
@@ -192,6 +193,9 @@ pub fn parse(text: &str) -> Result<Document, String> {
 struct Line {
     s: String,
     offset: usize,
+    // A partially consumed tab can leave spaces in the logical line.
+    // These columns represent no additional bytes in the original input.
+    virtual_spaces: usize,
     number: usize,
     column: usize,
     lazy: bool,
@@ -209,7 +213,8 @@ impl Line {
     fn cut(&self, n: usize) -> Self {
         Self {
             s: self.s[n..].to_string(),
-            offset: self.offset + n,
+            offset: self.offset + n.saturating_sub(self.virtual_spaces),
+            virtual_spaces: self.virtual_spaces.saturating_sub(n),
             number: self.number,
             column: columns(&self.s[..n], self.column),
             lazy: self.lazy,
@@ -230,7 +235,7 @@ fn range(lines: &[Line]) -> Span {
     let b = &lines[lines.len() - 1];
     Span {
         start_byte: a.offset,
-        end_byte: b.offset + b.s.len(),
+        end_byte: b.offset + b.s.len().saturating_sub(b.virtual_spaces),
         start_line: a.number,
         start_column: a.column,
         end_line: b.number,
@@ -265,6 +270,7 @@ fn read_lines<R: Read>(mut r: R, lines: &mut Vec<Line>) -> Result<(), String> {
                     s: text,
                     number,
                     offset,
+                    virtual_spaces: 0,
                     column: 1,
                     lazy: false,
                 });

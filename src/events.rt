@@ -37,9 +37,11 @@ impl Parser {
         let bytes = self.size;
         let engine = self.prepare()?;
         if !engine.todo.is_empty() {
-            sink.reset(bytes);
-            if engine.visit(&mut sink) {
-                return Ok(Output::Events(sink));
+            for tokenize in [false, true] {
+                sink.reset(bytes);
+                if engine.visit(&mut sink, tokenize) {
+                    return Ok(Output::Events(sink));
+                }
             }
         }
         drop(sink);
@@ -111,7 +113,7 @@ impl Flat {
 }
 
 impl Engine {
-    fn visit<S: Sink>(&self, sink: &mut S) -> bool {
+    fn visit<S: Sink>(&self, sink: &mut S, tokenize: bool) -> bool {
         // CommonMark block IDs and pending inline jobs are both in preorder.
         // Only containers need a stack, independent of their child count.
         let mut stack: Vec<(&Node, usize, bool)> = Vec::new();
@@ -131,13 +133,17 @@ impl Engine {
             if node.kind == "paragraph" || node.kind == "heading" {
                 let Some((id, body)) = jobs.next() else { return false; };
                 if *id != index { return false; }
-                for (i, row) in body.iter().enumerate() {
-                    if i > 0 {
-                        if remaining == 0 || body[i - 1].s.ends_with(' ') { return false; }
-                        remaining -= 1;
-                        sink.event(Event::Text("\n"));
+                if tokenize {
+                    if !self.tokens_into(body, &mut remaining, sink) { return false; }
+                } else {
+                    for (i, row) in body.iter().enumerate() {
+                        if i > 0 {
+                            if remaining == 0 || body[i - 1].s.ends_with(' ') { return false; }
+                            remaining -= 1;
+                            sink.event(Event::Text("\n"));
+                        }
+                        if !inline(&row.s, sink, &mut remaining, self.options.max_depth) { return false; }
                     }
-                    if !inline(&row.s, sink, &mut remaining, self.options.max_depth) { return false; }
                 }
             }
             sink.event(Event::Leave(node, tight));
