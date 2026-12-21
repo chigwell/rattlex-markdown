@@ -59,3 +59,24 @@ The suite checks all 652 IDs and repeats parsing one byte at a time with forced 
 `bazel build //verify:all` checks the delimiter decisions and byte-limit arithmetic in [the shared kernel](src/kernel.rt). The complete tokenizer, block rules, storage, AST, JSON, renderer and executable do not yet have a checked end-to-end theorem. In particular, no verified performance or memory-safety claim is made for a runtime build. See the [Rattlex trust model](https://github.com/chigwell/rattlex/blob/main/rattlex/docs/THREAT_MODEL.md).
 
 [MIT](LICENSE)
+
+## Benchmark snapshot
+
+These five-process medians include startup, stdin and stdout in a shared
+Linux amd64 container under ARM emulation. The measurements use a development
+build with 8 MiB of generic table space. Lower is faster.
+
+| Engine | Mixed 128 KiB | Text 1 MiB |
+| --- | ---: | ---: |
+| rxmd | 106 ms | 248 ms |
+| cmark | 57 ms | 52 ms |
+| cmark-gfm | 53 ms | 94 ms |
+| pulldown-cmark | 47 ms | 116 ms |
+| markdown-it | 1,187 ms | 1,640 ms |
+| league/commonmark | 401 ms | 438 ms |
+| Python-Markdown¹ | 594 ms | 1,202 ms |
+
+¹ Python-Markdown omitted the final newline. The other outputs matched
+cmark exactly on both inputs. The largest plain-text trial matched cmark
+at 200 MiB with 635,044 KiB peak RSS. These are preliminary CLI results.
+See [the methodology, raw data and reproduction commands](benchmarks/).

@@ -1,0 +1,105 @@
+#![dialect(Rust)]
+// Generate fixed-length inputs, qualify the output of each CLI, summarize raw samples.
+use std::env;
+use std::fs::{self, File};
+use std::io::{Read, Write, BufWriter};
+
+fn make(kind: &str, kib: usize, path: &str) {
+    let mut out = BufWriter::new(File::create(path).unwrap());
+    let mut unit = String::new();
+    match kind {
+        "guide" => {
+            unit.push_str("## Working with text\n\n");
+            for _ in 0..6 {
+                unit.push_str("Read the [guide](https://example.org/docs) for **details**. ");
+                unit.push_str("Try `rxmd` with *Unicode* examples including café, 日本語 and 🍺.\n\n");
+            }
+        }
+        "text" => {
+            for _ in 0..14 {
+                unit.push_str("Plain text for a large input document, one paragraph per block. ");
+            }
+        }
+        _ => panic!("expected guide or text"),
+    }
+    let padding = "abcdefghijklmnopqrstuvwxyz";
+    while unit.len() < 1022 {
+        let count = (1022 - unit.len()).min(padding.len());
+        unit.push_str(&padding[..count]);
+    }
+    unit.push_str("\n\n");
+    assert_eq!(unit.len(), 1024);
+    for _ in 0..kib { out.write_all(unit.as_bytes()).unwrap(); }
+    out.flush().unwrap();
+}
+
+fn classify(reference: &str, actual: &str) {
+    let mut a = File::open(reference).unwrap();
+    let mut b = File::open(actual).unwrap();
+    let na = a.metadata().unwrap().len();
+    let nb = b.metadata().unwrap().len();
+    let mut left = na.min(nb);
+    let mut first = [0u8; 16384];
+    let mut second = [0u8; 16384];
+    while left > 0 {
+        let n = left.min(first.len() as u64) as usize;
+        a.read_exact(&mut first[..n]).unwrap();
+        b.read_exact(&mut second[..n]).unwrap();
+        if first[..n] != second[..n] {
+            println!("different");
+            return;
+        }
+        left -= n as u64;
+    }
+    if na == nb {
+        println!("exact");
+    } else if na == nb + 1 && a.read(&mut first[..1]).unwrap() == 1 && first[0] == 10 {
+        println!("missing-LF");
+    } else if nb == na + 1 && b.read(&mut second[..1]).unwrap() == 1 && second[0] == 10 {
+        println!("extra-LF");
+    } else {
+        println!("different");
+    }
+}
+
+fn number(s: &str) -> u64 {
+    s.parse::<u64>().unwrap()
+}
+
+fn report(path: &str) {
+    let data = fs::read_to_string(path).unwrap();
+    println!("| Input | KiB | Engine | vs cmark | Runs | Median ms | MiB/s | Peak KiB |");
+    println!("| --- | ---: | --- | --- | ---: | ---: | ---: | ---: |");
+    for line in data.lines() {
+        if line.is_empty() || line.starts_with('#') { continue; }
+        let mut fields = line.split_ascii_whitespace();
+        let kind = fields.next().unwrap();
+        let kib = number(fields.next().unwrap());
+        let engine = fields.next().unwrap();
+        let status = fields.next().unwrap();
+        let rss = number(fields.next().unwrap());
+        let mut samples = Vec::new();
+        for value in fields {
+            let (seconds, millis) = value.split_once('.').unwrap();
+            assert_eq!(millis.len(), 3);
+            samples.push(number(seconds) * 1000 + number(millis));
+        }
+        assert!(samples.len() >= 3 && samples.len() % 2 == 1);
+        samples.sort_unstable();
+        let ms = samples[samples.len() / 2];
+        assert!(ms > 0);
+        let tenths = (kib * 10000 + ms * 512) / (1024 * ms);
+        println!("| {} | {} | {} | {} | {} | {} | {}.{} | {} |", kind, kib, engine, status,
+            samples.len(), ms, tenths / 10, tenths % 10, rss);
+    }
+}
+
+fn main() {
+    let args: Vec<String> = env::args().collect();
+    match args[1].as_str() {
+        "make" => make(&args[2], args[3].parse::<usize>().unwrap(), &args[4]),
+        "classify" => classify(&args[2], &args[3]),
+        "report" => report(&args[2]),
+        _ => panic!("expected make, classify or report"),
+    }
+}

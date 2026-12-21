@@ -1,0 +1,94 @@
+name: Measure CLI performance
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: Successful rattlex-markdown-cli workflow run ID
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Read a successful main build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run }}
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          repo=chigwell/rattlex-markdown-cli
+          gh api "repos/$repo/actions/runs/$RUN_ID" | jq -e '.conclusion=="success" and .event=="push" and .head_branch=="main" and .path==".github/workflows/ci.yml"'
+          mkdir -p target
+          gh run download "$RUN_ID" -R "$repo" -n rxmd-linux-x86_64 -D target
+          cd target
+          sha256sum -c SHA256SUMS
+          tar -xzf rxmd-linux-x86_64.tar.gz ./rxmd
+          mv rxmd rxmd-8m
+      - name: Build the comparison environment
+        run: |
+          cp benchmarks/bench.rt target/
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/target:/work" rattlex/rattlex:v0.0.1 build bench.rt
+          docker build -t comparison benchmarks
+      - name: Measure fresh processes on native x86-64
+        run: |
+          lscpu > target/environment.txt
+          docker run --rm -i --network none --cpus 1 --memory 4g -v "$PWD/target:/bench" comparison bash -es <<'MEASURE'
+          dpkg-query -W cmark cmark-gfm pulldown-cmark python3-markdown node-markdown-it php-league-commonmark >> /bench/environment.txt
+          (
+          set -eu
+          export LC_ALL=C.UTF-8
+          export TIMEFORMAT=%3R
+          cd /tmp
+          command_for() {
+              case "$1" in
+                rxmd) cmd=(/bench/rxmd-8m --unsafe) ;;
+                cmark) cmd=(cmark --unsafe) ;;
+                cmark-gfm) cmd=(cmark-gfm --unsafe) ;;
+                pulldown-cmark) cmd=(pulldown-cmark) ;;
+                Python-Markdown) cmd=(markdown_py) ;;
+                markdown-it) cmd=(node -e "process.stdout.write(require('markdown-it')('commonmark').render(require('fs').readFileSync(0,'utf8')))") ;;
+                league-commonmark) cmd=(php -r 'require "/usr/share/php/League/CommonMark/autoload.php"; echo (new League\CommonMark\CommonMarkConverter())->convert(stream_get_contents(STDIN));') ;;
+              esac
+          }
+          engines=(rxmd cmark cmark-gfm pulldown-cmark Python-Markdown markdown-it league-commonmark)
+          measure() {
+              /bench/bench make "$1" "$2" input.md
+              cmark --unsafe < input.md > reference
+              for engine in "${engines[@]}"; do
+                  command_for "$engine"
+                  /usr/bin/time -f %M -o "$engine.rss" "${cmd[@]}" < input.md > output
+                  /bench/bench classify reference output > "$engine.check"
+                  echo "$1 $2 $engine $(cat "$engine.check")" >&2
+                  : > "$engine.times"
+              done
+              for pass in 1 2 3 4 5; do
+                  for engine in "${engines[@]}"; do
+                      command_for "$engine"
+                      { time "${cmd[@]}" < input.md > /dev/null; } 2>> "$engine.times"
+                  done
+              done
+              for engine in "${engines[@]}"; do
+                  echo "$1 $2 $engine" $(cat "$engine.check" "$engine.rss" "$engine.times")
+              done
+          }
+          measure guide 128
+          measure text 1024
+          ) > /bench/results.txt
+          /bench/bench report /bench/results.txt
+          MEASURE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-samples
+          path: |
+            target/results.txt
+            target/environment.txt
+            target/SHA256SUMS
