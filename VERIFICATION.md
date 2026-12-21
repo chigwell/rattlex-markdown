@@ -1,25 +1,6 @@
-# Verification of the Markdown toolchain
+# Verification of Rattlex Markdown 0.1.1
 
-The 0.1.0 packages are runtime previews. The CLI build uses `proved = False`.
-A green workflow means that the tests and the separate proof targets listed
-below passed for that revision. It provides no theorem about the linked CLI.
-
-## Linked development build
-
-The optimized [CLI at 0adab95](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50839196617)
-passed the same linked checks and all 652 HTML and JSON comparisons after
-the parser and renderer changes. Its checked binary and runtime binary are
-separate artifacts. See the [runtime measurements](benchmarks/).
-
-[CLI run 50835304302](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50835304302)
-checked and linked the separate `//:rxmd.proved` target at
-[`7c14332`](https://github.com/chigwell/rattlex-markdown-cli/tree/7c143323aeef3898e9280de64428a400da9fd674).
-The executable reproduced all 652 HTML outputs and matched the runtime
-build's 652 JSON trees. Its dependency graph includes JSON export only.
-The CLI never imports JSON. The linked check covers the current contracts,
-including permissive I/O contracts. It does not establish the functional
-properties below or cover subsequent changes. The 0.1.0 release archive
-is unchanged.
+The [CLI workflow](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50843809716) builds the runtime executable and a separate `//:rxmd.proved` binary with AnTT contract checks. The latter target includes JSON export only. Its current contracts permit I/O. A successful build does not establish equivalence with the entire grammar.
 
 ## Checked functions and open work
 
@@ -39,18 +20,12 @@ tree, AnTT and x86 model. Links refer to development branches.
 | [HTML](https://github.com/chigwell/rattlex-markdown-html/tree/main/verify) | Escape selection, heading digit and destination selection given a policy decision | Whole traversal, context propagation, filtering, escaping and byte-level renderer semantics |
 | [CLI](https://github.com/chigwell/rattlex-markdown-cli/tree/main/verify) | Resolving HTML and URI flags and rejecting incompatible outputs | Argument decoding, I/O errors, temporary storage, replacement semantics and the linked binary |
 
-The CLI release [lock file](https://github.com/chigwell/rattlex-markdown-cli/blob/63c095041e245fa97087ac32f038e0341fef42f2/rattle.lock)
-pins the AST at `d33a97f` and [rattle-json 0.2.0](https://github.com/chigwell/rattle-json/blob/v0.2.0/docs/VERIFICATION.md).
-That AST predates the new traversal checks on its development branch.
-The JSON dependency has an independent hexadecimal digit proof. Additional
-[JSON helper contracts](https://github.com/chigwell/rattle-json/commit/d1ce12f)
-are outside that lock. Serialization and deserialization need their own
-round-trip argument.
+See the [locked dependencies](https://github.com/chigwell/rattlex-markdown-cli/blob/v0.1.1/rattle.lock) and [JSON verification notes](https://github.com/chigwell/rattle-json/blob/main/docs/VERIFICATION.md). A round-trip proof for the AST remains open.
 
 ## Runtime checks
 
-- [Parser CI](https://github.com/chigwell/rattlex-markdown/actions/runs/50828461227) compares all 652 HTML fragments, validates trees and checks that byte-at-a-time, seeded partitions and every single split up to 32 bytes preserve the same AST in both storage modes. The GFM subset has its own checks.
-- [CLI CI](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50828787935) invokes the executable 652 times. The checker rejects a missing file, an extra space and a newline added to the empty example. Additional tests exercise invalid UTF-8, output collisions, temporary-file failures and stdout write errors.
+- [Parser CI](https://github.com/chigwell/rattlex-markdown/actions/runs/50843742638) compares all 652 HTML fragments, validates trees and checks that byte-at-a-time, seeded partitions and every single split up to 32 bytes preserve the same AST in both storage modes. The GFM subset has its own checks.
+- [CLI CI](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50843809716) invokes the executable 652 times. The checker rejects a missing file, an extra space and a newline added to the empty example. Additional tests exercise invalid UTF-8, output collisions, temporary-file failures and stdout write errors.
 - [Structural regressions](tests/stress.rt) cover short nodes, late definitions, unmatched brackets, long emphasis runs and a large paragraph. [Measurements](benchmarks/) describe a separate set of workloads. None of these samples bounds worst-case memory or time.
 
 ## Stable release requirements

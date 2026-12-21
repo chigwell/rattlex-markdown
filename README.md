@@ -2,9 +2,19 @@
 
 Parse UTF-8 Markdown into an editable [document tree](https://github.com/chigwell/rattlex-markdown-ast) in Rattlex. Use [rxmd](https://github.com/chigwell/rattlex-markdown-cli) to convert files or stdin to HTML and versioned JSON.
 
-**CommonMark 0.31.2 — 652/652 examples** in [library CI](https://github.com/chigwell/rattlex-markdown/actions/runs/50828461227) and [CLI CI](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50828787935). The [integration suite](integration/main.rt) compares the exact UTF-8 bytes of each HTML fragment in trusted-input mode. This 0.x runtime preview has partial [formal verification](VERIFICATION.md).
+**CommonMark 0.31.2 — 652/652 examples** in [library CI](https://github.com/chigwell/rattlex-markdown/actions/runs/50843742638) and [CLI CI](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50843809716). The [integration suite](integration/main.rt) compares the exact UTF-8 bytes of each HTML fragment in trusted-input mode. This 0.x runtime preview has partial [formal verification](VERIFICATION.md).
 
-[Download rxmd for Linux x86-64 with AVX2](https://github.com/chigwell/rattlex-markdown-cli/releases/tag/v0.1.0) or install the libraries below. The CLI defaults to escaped HTML and filtered links. Use `--unsafe` only with trusted Markdown.
+[Download rxmd for Linux x86-64 with AVX2](https://github.com/chigwell/rattlex-markdown-cli/releases/tag/v0.1.1) or install the libraries below. The CLI defaults to escaped HTML and filtered links. Use `--unsafe` only with trusted Markdown.
+
+## Run rxmd 0.1.1
+
+```sh
+rxmd README.md > README.html
+rxmd --standalone --output index.html README.md
+rxmd --ast README.md
+```
+
+[CLI options](https://github.com/chigwell/rattlex-markdown-cli#html-and-json) · [Benchmark method](benchmarks/)
 
 ## Use the library
 
@@ -66,47 +76,6 @@ The suite checks all 652 IDs and compares complete trees after feeding one byte 
 `bazel build //verify:all` checks the delimiter decisions and byte-limit arithmetic in [the shared kernel](src/kernel.rt). The complete tokenizer, block rules, storage, AST, JSON, renderer and executable do not yet have a checked end-to-end theorem. In particular, no verified performance or memory-safety claim is made for a runtime build. See the [Rattlex trust model](https://github.com/chigwell/rattlex/blob/main/rattlex/docs/THREAT_MODEL.md).
 
 [MIT](LICENSE)
-
-## Native CLI performance
-
-The [development build at 0adab95](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50839196617)
-reduced median conversion time by **19% on the README** and **14% on the guide**
-relative to 0.1.0. Both rxmd builds beat cmark on the plain text inputs.
-cmark still finished first among these three on the two markup-heavy inputs.
-
-| Input | rxmd 0.1.0 | rxmd 0adab95 | cmark 0.31.2 |
-| --- | ---: | ---: | ---: |
-| Repeated README, 1 MiB | 16 ms | 13 ms | 10 ms |
-| Mixed guide, 1 MiB | 29 ms | 25 ms | 21 ms |
-| Plain text, 4 MiB | 8 ms | 8 ms | 15 ms |
-| Plain text, 10 MiB | 23 ms | 23 ms | 38 ms |
-
-[Run 50841449565](https://github.com/chigwell/rattlex-markdown/actions/runs/50841449565)
-used one AMD EPYC 9V74 runner. Each median covers 11 fresh processes. All three
-CLIs produced byte-identical HTML. See [all six inputs and raw measurements](benchmarks/).
-The runtime binary and the separately checked binary share a source revision.
-Only the runtime binary was timed.
-
-### Original release measurement on Intel
-
-The [rxmd 0.1.0 Linux archive](https://github.com/chigwell/rattlex-markdown-cli/releases/tag/v0.1.0) rendered 4 MiB of simple ASCII paragraphs in **6 ms** against **10 ms** for cmark 0.31.2. The 10 MiB input went through a temporary file and finished in **21 ms** against **27 ms**. On the 1 MiB README workload, cmark finished in **8 ms** and rxmd in **13 ms**. The two programs emitted identical HTML on all six inputs.
-
-[GitHub Actions run 50829866578](https://github.com/chigwell/rattlex-markdown/actions/runs/50829866578) used an Intel Xeon 6975P-C runner with a one-CPU quota and 4 GiB of memory. Each median includes process startup, stdin, parsing, rendering and stdout. Eleven processes ran per input with rotated order and a 1 ms clock resolution. Only byte-identical conversions are shown.
-
-| CLI | Guide 128 KiB | Guide 1 MiB | README 1 MiB | Text 1 MiB | Text 4 MiB | Text 10 MiB |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| rxmd 0.1.0 | 4 ms | 23 ms | 13 ms | 2 ms | 6 ms | 21 ms |
-| cmark 0.31.2 | 3 ms | 17 ms | 8 ms | 3 ms | 10 ms | 27 ms |
-| cmark 0.30.2 | 3 ms | 18 ms | 8 ms | 3 ms | 11 ms | 28 ms |
-| cmark-gfm | 3 ms | 20 ms | 8 ms | 3 ms | 11 ms | 28 ms |
-| MD4C 0.6.0 | 1 ms | 6 ms | different | 2 ms | 8 ms | 19 ms |
-| pulldown-cmark | 2 ms | 9 ms | 5 ms | 3 ms | 7 ms | 17 ms |
-| markdown-it | 181 ms | — | — | 115 ms | — | — |
-| league/commonmark | 110 ms | — | — | 59 ms | — | — |
-
-The dashes indicate unmeasured combinations. Python-Markdown took 131 ms for the 128 KiB guide and 205 ms for 1 MiB of text. Both outputs omitted a final newline. MD4C produced different README bytes.
-
-The largest stress case matched cmark on **512 MiB** of prose, the default input limit, with **1,325,516 KiB** peak RSS. See [versions, throughput, memory, raw samples and reproduction instructions](benchmarks/).
 
 ## Extension coverage
 
