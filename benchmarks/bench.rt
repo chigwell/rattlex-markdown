@@ -8,10 +8,11 @@ fn make(kind: &str, kib: usize, path: &str) {
     let mut out = BufWriter::new(File::create(path).unwrap());
     let mut unit = String::new();
     match kind {
-        "readme" => {
+        "readme" | "manual" => {
             // Only repeat complete documents. Fill the final partial copy
             // with blank lines so all links and code fences remain intact.
-            let mut doc = fs::read_to_string("/bench/readme.md").unwrap();
+            let file = if kind == "manual" { "/bench/docs.md" } else { "/bench/readme.md" };
+            let mut doc = fs::read_to_string(file).unwrap();
             doc.push_str("\n\n");
             let mut remaining = kib * 1024;
             assert!(remaining >= doc.len());
@@ -23,15 +24,18 @@ fn make(kind: &str, kib: usize, path: &str) {
             out.flush().unwrap();
             return;
         }
-        "varied" | "nested" => {
-            // Each entry has its own heading, destination and amounts of prose.
+        "varied" | "nested" | "images" => {
+            // Each entry has its own heading and destination.
             // The nested case exercises the general tokenizer on purpose.
             let mut left = kib * 1024;
             let mut id = 0usize;
             loop {
                 id += 1;
                 let mut row = format!("### Entry {}\n\n", id);
-                if kind == "nested" {
+                if kind == "images" {
+                    row.push_str(&format!("![Chart *{}*](/charts/{}.png)\n\n", id, id));
+                    row.push_str("Compare the **daily** and *monthly* totals.\n\n");
+                } else if kind == "nested" {
                     row.push_str(&format!("> See [**revision {}**](/v/{}).\n> Updated *today*.\n\n", id, id));
                     row.push_str("- one **strong and *nested* sample**\n- two &amp; three\n\n");
                 } else {

@@ -42,13 +42,20 @@ jobs:
           # Keep the README workload identical as the project documentation grows.
           curl -fsSL --retry 3 https://raw.githubusercontent.com/chigwell/rattlex-markdown/81fed77fa84c6ae8b98ebbea83802bd45b06e5c9/README.md -o target/readme.md
           echo '9e1666f0db7fe10242b39dfce6826a95a016bbcdaa631200badffba94fe6d70a  target/readme.md' | sha256sum -c -
+          docs=https://raw.githubusercontent.com/chigwell/rattlex/c351944ed1a33f6303483e3a1129a5496a64f06f/rattlex/docs
+          for name in BY_HAND GUIDE MACROS REFERENCE THREAT_MODEL THREAT_MODEL_DETAILS; do
+            curl -fsSL --retry 3 "$docs/$name.md" -o target/part.md
+            cat target/part.md
+            printf '\n\n'
+          done > target/docs.md
+          echo 'bd37ade2880dae2cd55b6e4d36ad6af8db4829b7c69211d1ffcfc2a1fa81ccd2  target/docs.md' | sha256sum -c -
           docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/target:/work" rattlex/rattlex:v0.0.1 build bench.rt
           docker build -t comparison benchmarks
       - name: Measure fresh processes on native x86-64
         run: |
           lscpu > target/environment.txt
           git rev-parse HEAD >> target/environment.txt
-          sha256sum target/readme.md >> target/environment.txt
+          sha256sum target/readme.md target/docs.md >> target/environment.txt
           docker run --rm -i --network none --cpus 1 --memory 4g -v "$PWD/target:/bench" comparison bash -es <<'MEASURE'
           dpkg-query -W cmark cmark-gfm pulldown-cmark python3-markdown node-markdown-it php-league-commonmark >> /bench/environment.txt
           cmark-0312 --version >> /bench/environment.txt 2>&1
@@ -114,6 +121,8 @@ jobs:
           measure text 10240
           measure varied 1024
           measure nested 1024
+          measure manual 182
+          measure images 1024
           ) > /bench/results.txt
           /bench/bench report /bench/results.txt | tee /bench/report.md
           cd /tmp
