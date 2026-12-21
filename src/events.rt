@@ -1,0 +1,243 @@
+//! Speculative, borrowed rendering for CommonMark. Never expose partial output.
+//! An ambiguous construct or a tight budget sends the original input or block
+//! tree through the normal inline parser with its original error ordering.
+use super::*;
+use crate::syntax::{byte, link_parts, needs_unescape, run, unescape};
+use rattlex_markdown_ast::{Event, Sink};
+use std::io::BufRead;
+use core::simd::prelude::*;
+
+/// Only consume the sink on success. The fallback tree is complete and still
+/// needs the caller's normal rendering policy.
+pub enum Output<S: Sink + Drop> {
+    Events(S),
+    Tree(Document),
+}
+
+impl Parser {
+    pub fn finish_with<S: Sink + Drop>(mut self, mut sink: S) -> Result<Output<S>, String> {
+        if self.options.gfm || self.options.extensions {
+            return self.finish().map(Output::Tree);
+        }
+        self.check_end()?;
+        sink.reset(self.size);
+        let mut flat = Flat::new(self.options);
+        let complete = if let Some(file) = &mut self.spool {
+            file.seek(SeekFrom::Start(0)).map_err(|_| String::from("spool seek failed"))?;
+            flat.spooled(file, &mut sink)?
+        } else {
+            let text = std::str::from_utf8(&self.memory).map_err(|_| String::from("invalid line"))?;
+            text.split('\n').all(|s| flat.line(s, &mut sink))
+        };
+        if complete {
+            return Ok(Output::Events(sink));
+        }
+        // Arbitrary containers, fences, definitions and multi-line paragraphs
+        // always use the normal block parser. Keep its tree for exact fallback.
+        let bytes = self.size;
+        let engine = self.prepare()?;
+        if !engine.todo.is_empty() {
+            sink.reset(bytes);
+            if engine.visit(&mut sink) {
+                return Ok(Output::Events(sink));
+            }
+        }
+        drop(sink);
+        engine.complete().map(Output::Tree)
+    }
+}
+
+// A letter or non-ASCII byte cannot start a block marker. Require an empty
+// line or EOF after such a paragraph, ruling out setext and lazy continuation.
+struct Flat {
+    paragraph: Node,
+    heading: Node,
+    after_paragraph: bool,
+    remaining: usize,
+    depth: usize,
+}
+
+impl Flat {
+    fn new(options: Options) -> Self {
+        Self {
+            paragraph: Node::new("paragraph"),
+            heading: Node::new("heading"),
+            after_paragraph: false,
+            remaining: options.max_nodes - 1,
+            depth: options.max_depth,
+        }
+    }
+
+    fn line<S: Sink>(&mut self, s: &str, sink: &mut S) -> bool {
+        if s.is_empty() {
+            self.after_paragraph = false;
+            return true;
+        }
+        if self.after_paragraph || self.remaining == 0 {
+            return false;
+        }
+        self.remaining -= 1;
+        let first = byte(s, 0);
+        let (block, body) = if first == b'#' {
+            let level = blocks::atx(s);
+            if level == 0 { return false; }
+            self.heading.level = level;
+            (&self.heading, blocks::heading_body(s, level))
+        } else {
+            if first.is_ascii() && !first.is_ascii_alphabetic() { return false; }
+            self.after_paragraph = true;
+            (&self.paragraph, s.trim_end_matches([' ', '\t']))
+        };
+        sink.event(Event::Enter(block, false));
+        if !inline(body, sink, &mut self.remaining, self.depth) {
+            return false;
+        }
+        sink.event(Event::Leave(block, false));
+        true
+    }
+
+    fn spooled<S: Sink>(&mut self, file: &mut File, sink: &mut S) -> Result<bool, String> {
+        let mut reader = BufReader::with_capacity(65536, file);
+        let mut row = Vec::new();
+        loop {
+            row.clear();
+            let n = reader.read_until(10, &mut row).map_err(|_| String::from("spool read failed"))?;
+            if n == 0 { return Ok(true); }
+            if row.last() == Some(&10) { row.pop(); }
+            let s = std::str::from_utf8(&row).map_err(|_| String::from("invalid spool data"))?;
+            if !self.line(s, sink) { return Ok(false); }
+        }
+    }
+}
+
+impl Engine {
+    fn visit<S: Sink>(&self, sink: &mut S) -> bool {
+        // CommonMark block IDs and pending inline jobs are both in preorder.
+        // Only containers need a stack, independent of their child count.
+        let mut stack: Vec<(&Node, usize, bool)> = Vec::new();
+        let mut jobs = self.todo.iter();
+        let mut remaining = self.options.max_nodes - self.doc.nodes.len();
+        for (index, node) in self.doc.nodes.iter().enumerate().skip(1) {
+            let tight = match stack.last() {
+                Some((_, _, t)) => *t,
+                None => false,
+            };
+            sink.event(Event::Enter(node, tight));
+            if !node.children.is_empty() {
+                let children_tight = if node.kind == "list" { node.tight } else { node.kind == "item" && tight };
+                stack.push((node, node.children.len(), children_tight));
+                continue;
+            }
+            if node.kind == "paragraph" || node.kind == "heading" {
+                let Some((id, body)) = jobs.next() else { return false; };
+                if *id != index { return false; }
+                for (i, row) in body.iter().enumerate() {
+                    if i > 0 {
+                        if remaining == 0 || body[i - 1].s.ends_with(' ') { return false; }
+                        remaining -= 1;
+                        sink.event(Event::Text("\n"));
+                    }
+                    if !inline(&row.s, sink, &mut remaining, self.options.max_depth) { return false; }
+                }
+            }
+            sink.event(Event::Leave(node, tight));
+            while let Some((parent, count, children_tight)) = stack.pop() {
+                if count > 1 {
+                    stack.push((parent, count - 1, children_tight));
+                    break;
+                }
+                sink.event(Event::Leave(parent, false));
+            }
+        }
+        stack.is_empty() && jobs.next().is_none()
+    }
+}
+
+#[inline]
+fn next_mark(bytes: &[u8], mut i: usize) -> usize {
+    while bytes.len() - i >= 32 {
+        let v = u8x32::from_slice(&bytes[i..]);
+        let mask = (v.simd_eq(u8x32::splat(0))
+            | v.simd_eq(u8x32::splat(13))
+            | v.simd_eq(u8x32::splat(b'&'))
+            | v.simd_eq(u8x32::splat(b'*'))
+            | v.simd_eq(u8x32::splat(b'<'))
+            | v.simd_eq(u8x32::splat(b'['))
+            | v.simd_eq(u8x32::splat(b'\\'))
+            | v.simd_eq(u8x32::splat(b'_'))
+            | v.simd_eq(u8x32::splat(b'`'))).to_bitmask();
+        if mask != 0 { return i + mask.trailing_zeros() as usize; }
+        i += 32;
+    }
+    while i < bytes.len() {
+        match bytes[i] {
+            0 | 13 | 38 | 42 | 60 | 91 | 92 | 95 | 96 => break,
+            _ => i += 1,
+        }
+    }
+    i
+}
+
+// Accept independent, balanced pairs only. The general tokenizer resolves
+// nesting, images, cross-line pairs, entities, HTML and all reference links.
+fn inline<S: Sink>(s: &str, sink: &mut S, remaining: &mut usize, depth: usize) -> bool {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let j = next_mark(bytes, i);
+        if j > i {
+            if *remaining == 0 { return false; }
+            *remaining -= 1;
+            sink.event(Event::Text(&s[i..j]));
+        }
+        if j == bytes.len() { break; }
+        match bytes[j] {
+            b'`' => {
+                if *remaining == 0 { return false; }
+                let start = run(s, j, b'`');
+                let width = start - j;
+                let Some(stop) = inline::tick_end(s, start, width) else { return false; };
+                let text = &s[start..stop];
+                if text.contains(['\r', '\0']) { return false; }
+                *remaining -= 1;
+                sink.event(Event::Code(inline::code_text(text)));
+                i = stop + width;
+            }
+            b'*' | b'_' => {
+                let mark = bytes[j];
+                let start = run(s, j, mark);
+                let width = start - j;
+                let end = next_mark(bytes, start);
+                if depth == 0 || *remaining < 2 || width > 2 || end == start || byte(s, end) != mark
+                    || run(s, end, mark) - end != width
+                    || !inline::flanking(s, j, start).0 || !inline::flanking(s, end, end + width).1
+                { return false; }
+                *remaining -= 2;
+                sink.event(Event::Emphasis(&s[start..end], width == 2));
+                i = end + width;
+            }
+            b'[' => {
+                if depth == 0 || (j > 0 && bytes[j - 1] == b'!') { return false; }
+                let Some(n) = s[j + 1..].find(']') else { return false; };
+                let end = j + 1 + n;
+                let label = &s[j + 1..end];
+                // Each label byte can produce at most one text node. A
+                // conservative overestimate only selects the full parser.
+                if *remaining <= n || next_mark(label.as_bytes(), 0) != n || byte(s, end + 1) != b'(' {
+                    return false;
+                }
+                let Some((url, title, after)) = link_parts(s, end + 1) else { return false; };
+                if s[end + 1..after].contains('\r') { return false; }
+                *remaining -= n + 1;
+                if needs_unescape(url) || needs_unescape(title) {
+                    sink.event(Event::Link(label, &unescape(url), &unescape(title)));
+                } else {
+                    sink.event(Event::Link(label, url, title));
+                }
+                i = after;
+            }
+            _ => return false,
+        }
+    }
+    true
+}

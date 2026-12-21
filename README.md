@@ -80,6 +80,33 @@ For a single string use `rattlex_markdown::parse(text)`. A parser accepts arbitr
 
 Source byte offsets are zero-based with an exclusive end. Lines and columns start at one. Columns count Unicode scalar values, with tab stops every four columns. CRLF occupies two bytes and counts as a single line ending. Generated nodes have all-zero spans.
 
+## Render without editing
+
+Starting with 0.1.2, use `finish_with` when you only need HTML. Pass the same
+policy to the event buffer and the tree renderer.
+
+```rattlex
+use rattlex_markdown::{Options, Output, Parser};
+use rattlex_markdown_html::{Html, try_render_with};
+
+fn main() {
+    let mut parser = Parser::new(Options::default());
+    parser.feed(b"Read **this**.").unwrap();
+    let html = match parser.finish_with(Html::new(true, true, false)).unwrap() {
+        Output::Events(buffer) => buffer.finish(),
+        Output::Tree(doc) => try_render_with(&doc, true, true, false).unwrap(),
+    };
+    assert_eq!(html, "<p>Read <strong>this</strong>.</p>\n");
+}
+```
+
+The parser borrows text from ordinary paragraphs and headings. For lists,
+quotes and fences it can reuse the block tree while skipping inline nodes.
+Ambiguous inline syntax, images, reference links, GFM and extensions can
+require the full tree. The sink buffers output privately, so a retry cannot
+duplicate a prefix on stdout. Conversion still waits for EOF. Use `finish()`
+to obtain editable nodes and source positions.
+
 ## Limits and extensions
 
 The default input limit is 512 MiB, with a threshold of 8 MiB for switching to a private, immediately unlinked temporary file. The parser validates incoming chunks, then resolves blocks and inline syntax at EOF. Lines, references and tree nodes still need memory proportional to the document. Adjust `max_bytes`, `spool_threshold`, `max_nodes` (2 million by default) and `max_depth` (128 by default, block recursion capped at 256). These are logical limits. They cannot guarantee a specific peak RSS.

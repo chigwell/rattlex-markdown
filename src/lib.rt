@@ -1,7 +1,9 @@
 #![dialect(Rust)]
 //! Incremental UTF-8 input and a two-pass CommonMark parser.
 mod blocks;
+mod events;
 mod extensions;
+pub use events::Output;
 mod inline;
 mod kernel;
 mod plain;
@@ -107,22 +109,31 @@ impl Parser {
     }
 
     pub fn finish(mut self) -> Result<Document, String> {
+        self.check_end()?;
+        self.prepare()?.complete()
+    }
+
+    fn check_end(&mut self) -> Result<(), String> {
         if self.failed {
             return Err(String::from("parser already failed"));
         }
-        self.validator
+        std::mem::replace(&mut self.validator, rattlex_unicode::Utf8Validator::new())
             .finish()
             .map_err(|i| format!("incomplete UTF-8 at byte {}", i))?;
         if self.options.max_nodes == 0 {
             return Err(String::from("node limit"));
         }
+        Ok(())
+    }
+
+    fn prepare(self) -> Result<Engine, String> {
         let mut lines = Vec::new();
         if let Some(mut file) = self.spool {
             file.seek(SeekFrom::Start(0))
                 .map_err(|_| String::from("spool seek failed"))?;
             if !self.options.gfm && !self.options.extensions {
                 if let Some(doc) = plain::spooled(&mut file, self.options.max_nodes)? {
-                    return Ok(doc);
+                    return Ok(Engine::new(self.options, doc));
                 }
                 file.seek(SeekFrom::Start(0))
                     .map_err(|_| String::from("spool rewind failed"))?;
@@ -131,7 +142,7 @@ impl Parser {
         } else {
             if !self.options.gfm && !self.options.extensions {
                 if let Some(doc) = plain::paragraphs(&self.memory, self.options.max_nodes) {
-                    return Ok(doc);
+                    return Ok(Engine::new(self.options, doc));
                 }
             }
             if self.memory.contains(&b'\r') {
@@ -157,14 +168,7 @@ impl Parser {
                 }
             }
         }
-        let mut engine = Engine {
-            options: self.options,
-            doc: Document::new(),
-            refs: HashMap::new(),
-            todo: Vec::new(),
-            notes: Vec::new(),
-            note_ids: HashMap::new(),
-        };
+        let mut engine = Engine::new(self.options, Document::new());
         engine.doc.nodes[0].span = range(&lines);
         if self.options.gfm {
             engine.doc.nodes[0].info = String::from("gfm");
@@ -174,31 +178,7 @@ impl Parser {
         if self.options.extensions {
             engine.append_notes()?;
         }
-        let jobs = std::mem::take(&mut engine.todo);
-        for (parent, body) in jobs {
-            // A single literal line needs no delimiter stack or label lookup.
-            if body.len() == 1
-                && !self.options.gfm
-                && !self.options.extensions
-                && !body[0]
-                    .s
-                    .bytes()
-                    .any(|c| matches!(c, 92 | 38 | 96 | 42 | 95 | 91 | 60))
-            {
-                if !body[0].s.is_empty() {
-                    let mut n = Node::new("text");
-                    n.span = range(&body);
-                    n.literal = body.into_iter().next().unwrap().s;
-                    engine.add(parent, n)?;
-                }
-            } else {
-                engine.inlines(parent, &body)?;
-            }
-        }
-        if self.options.extensions {
-            engine.navigation()?;
-        }
-        Ok(engine.doc)
+        Ok(engine)
     }
 }
 
@@ -309,6 +289,45 @@ struct Engine {
     note_ids: HashMap<String, usize>,
 }
 impl Engine {
+    fn new(options: Options, doc: Document) -> Self {
+        Self {
+            options,
+            doc,
+            refs: HashMap::new(),
+            todo: Vec::new(),
+            notes: Vec::new(),
+            note_ids: HashMap::new(),
+        }
+    }
+
+    fn complete(mut self) -> Result<Document, String> {
+        let jobs = std::mem::take(&mut self.todo);
+        for (parent, body) in jobs {
+            // A single literal line needs no delimiter stack or label lookup.
+            if body.len() == 1
+                && !self.options.gfm
+                && !self.options.extensions
+                && !body[0]
+                    .s
+                    .bytes()
+                    .any(|c| matches!(c, 92 | 38 | 96 | 42 | 95 | 91 | 60))
+            {
+                if !body[0].s.is_empty() {
+                    let mut n = Node::new("text");
+                    n.span = range(&body);
+                    n.literal = body.into_iter().next().unwrap().s;
+                    self.add(parent, n)?;
+                }
+            } else {
+                self.inlines(parent, &body)?;
+            }
+        }
+        if self.options.extensions {
+            self.navigation()?;
+        }
+        Ok(self.doc)
+    }
+
     fn add(&mut self, parent: usize, mut node: Node) -> Result<usize, String> {
         if self.doc.nodes.len() >= self.options.max_nodes {
             return Err(String::from("node limit"));

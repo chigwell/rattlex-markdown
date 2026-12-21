@@ -33,7 +33,7 @@ impl Token {
         }
     }
 }
-fn flanking(s: &str, begin: usize, end: usize) -> (bool, bool) {
+pub(super) fn flanking(s: &str, begin: usize, end: usize) -> (bool, bool) {
     let left = s[..begin].chars().next_back().unwrap_or(' ');
     let right = s[end..].chars().next().unwrap_or(' ');
     let (lw, rw) = (is_whitespace(left), is_whitespace(right));
@@ -136,7 +136,7 @@ fn inline_target(
     Some((url.clone(), title.clone(), after))
 }
 
-fn tick_end(s: &str, start: usize, n: usize) -> Option<usize> {
+pub(super) fn tick_end(s: &str, start: usize, n: usize) -> Option<usize> {
     let mut i = start;
     while let Some(p) = s[i..].find('`') {
         let j = i + p;
@@ -146,6 +146,16 @@ fn tick_end(s: &str, start: usize, n: usize) -> Option<usize> {
         }
     }
     None
+}
+pub(super) fn code_text(body: &str) -> &str {
+    if body.starts_with(' ')
+        && body.ends_with(' ')
+        && body.bytes().any(|b| b != 32)
+    {
+        &body[1..body.len() - 1]
+    } else {
+        body
+    }
 }
 fn email(s: &str) -> Option<(usize, String)> {
     let offset = if s.starts_with("mailto:") {
@@ -331,14 +341,7 @@ impl Engine {
                         } else {
                             &s[i..stop]
                         };
-                        let text = if body.starts_with(' ')
-                            && body.ends_with(' ')
-                            && body.bytes().any(|b| b != 32)
-                        {
-                            &body[1..body.len() - 1]
-                        } else {
-                            body
-                        };
+                        let text = code_text(body);
                         i = stop + width;
                         Token::new("code", start, i, text)
                     } else {

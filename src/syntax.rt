@@ -20,8 +20,12 @@ pub fn skip(s: &str, mut i: usize) -> usize {
     }
     i
 }
+pub fn needs_unescape(s: &str) -> bool {
+    s.bytes().any(|c| matches!(c, 92 | 38 | 0))
+}
+
 pub fn unescape(s: &str) -> String {
-    if !s.bytes().any(|c| matches!(c, 92 | 38 | 0)) {
+    if !needs_unescape(s) {
         return s.to_string();
     }
     let mut out = String::with_capacity(s.len());
@@ -67,7 +71,7 @@ pub fn bracket(s: &str, begin: usize) -> Option<usize> {
     }
     None
 }
-fn destination(s: &str, begin: usize) -> Option<(String, usize)> {
+fn destination(s: &str, begin: usize) -> Option<(&str, usize)> {
     let angle = byte(s, begin) == 60;
     let start = if angle { begin + 1 } else { begin };
     let mut depth = 0;
@@ -80,7 +84,7 @@ fn destination(s: &str, begin: usize) -> Option<(String, usize)> {
         }
         if angle {
             if c == 62 {
-                return Some((unescape(&s[start..i]), i + 1));
+                return Some((&s[start..i], i + 1));
             }
             if c == 60 || c == 10 {
                 return None;
@@ -100,10 +104,10 @@ fn destination(s: &str, begin: usize) -> Option<(String, usize)> {
     if angle || depth > 0 || i == begin {
         None
     } else {
-        Some((unescape(&s[begin..i]), i))
+        Some((&s[begin..i], i))
     }
 }
-fn title(s: &str, start: usize) -> Option<(String, usize)> {
+fn title(s: &str, start: usize) -> Option<(&str, usize)> {
     let end = match byte(s, start) {
         40 => 41,
         34 => 34,
@@ -114,7 +118,7 @@ fn title(s: &str, start: usize) -> Option<(String, usize)> {
     while i < s.len() {
         let c = byte(s, i);
         if c == end {
-            return Some((unescape(&s[start + 1..i]), i + 1));
+            return Some((&s[start + 1..i], i + 1));
         }
         if c == 40 && end == 41 {
             return None;
@@ -126,15 +130,15 @@ fn title(s: &str, start: usize) -> Option<(String, usize)> {
     }
     None
 }
-pub fn link(s: &str, start: usize) -> Option<(String, String, usize)> {
+pub fn link_parts(s: &str, start: usize) -> Option<(&str, &str, usize)> {
     let begin = skip(s, start + 1);
     if byte(s, begin) == 41 {
-        return Some((String::new(), String::new(), begin + 1));
+        return Some(("", "", begin + 1));
     }
     let (url, end) = destination(s, begin)?;
     let i = skip(s, end);
     if byte(s, i) == 41 {
-        return Some((url, String::new(), i + 1));
+        return Some((url, "", i + 1));
     }
     if i == end {
         return None;
@@ -146,6 +150,10 @@ pub fn link(s: &str, start: usize) -> Option<(String, String, usize)> {
     } else {
         None
     }
+}
+pub fn link(s: &str, start: usize) -> Option<(String, String, usize)> {
+    let (url, title, end) = link_parts(s, start)?;
+    Some((unescape(url), unescape(title), end))
 }
 fn eol(s: &str, mut i: usize) -> Option<usize> {
     while matches!(byte(s, i), 9 | 32) {
@@ -176,11 +184,11 @@ pub fn definition(s: &str) -> Option<(String, String, String, usize)> {
     if i > end {
         if let Some((text, j)) = title(s, i) {
             if let Some(k) = eol(s, j) {
-                return Some((name, url, text, k));
+                return Some((name, unescape(url), unescape(text), k));
             }
         }
     }
-    Some((name, url, String::new(), eol(s, end)?))
+    Some((name, unescape(url), String::new(), eol(s, end)?))
 }
 
 pub fn tag(s: &str) -> Option<usize> {

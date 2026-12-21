@@ -7,7 +7,7 @@
   "format": 2,
   "package": {
     "name": "rattlex_markdown",
-    "version": "0.1.1"
+    "version": "0.1.2"
   },
   "packages": {
     "rattle_json": {
@@ -43,14 +43,14 @@
       "version": "0.1.1"
     },
     "rattlex_markdown_ast": {
-      "commit": "6b8b4695f17bf34794f63062b95bdcc6c1d3f1cd",
+      "commit": "7322ec923868e81a606bc984f8444ed947ea3925",
       "dependencies": [
         "rattle_json"
       ],
-      "module_sha256": "ddf6ddb35427e2475c8df0d2d8595e10223738cedab1a0c4226ae0aaa7594ecd",
+      "module_sha256": "e97aa0ccf658172757bef223a9a339675d71cce43f2621bbed650fd2b5d3f6af",
       "requested_by": {
         "rattlex_markdown": {
-          "commit": "6b8b4695f17bf34794f63062b95bdcc6c1d3f1cd"
+          "commit": "7322ec923868e81a606bc984f8444ed947ea3925"
         }
       },
       "requires": {
@@ -63,7 +63,7 @@
         "git": "https://github.com/chigwell/rattlex-markdown-ast.git"
       },
       "tags": [],
-      "version": "0.1.1"
+      "version": "0.1.2"
     },
     "rattlex_unicode": {
       "commit": "bee3f82d2a40e5ca6b4b81e3719760f7a88e62c4",

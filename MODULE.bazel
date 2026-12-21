@@ -1,4 +1,4 @@
-module(name = "rattlex_markdown", version = "0.1.1")
+module(name = "rattlex_markdown", version = "0.1.2")
 
 # BEGIN rpack dependencies
 bazel_dep(name = "rattlex")
@@ -7,7 +7,7 @@ git_override(module_name = "rattle_json", remote = "https://github.com/chigwell/
 bazel_dep(name = "rattlex_html_entities")
 git_override(module_name = "rattlex_html_entities", remote = "https://github.com/chigwell/rattlex-html-entities.git", commit = "59229cf0af7fd921cd72424a1f829e5be1b8e512")
 bazel_dep(name = "rattlex_markdown_ast")
-git_override(module_name = "rattlex_markdown_ast", remote = "https://github.com/chigwell/rattlex-markdown-ast.git", commit = "6b8b4695f17bf34794f63062b95bdcc6c1d3f1cd")
+git_override(module_name = "rattlex_markdown_ast", remote = "https://github.com/chigwell/rattlex-markdown-ast.git", commit = "7322ec923868e81a606bc984f8444ed947ea3925")
 bazel_dep(name = "rattlex_unicode")
 git_override(module_name = "rattlex_unicode", remote = "https://github.com/chigwell/rattlex-unicode.git", commit = "bee3f82d2a40e5ca6b4b81e3719760f7a88e62c4")
 # END rpack dependencies

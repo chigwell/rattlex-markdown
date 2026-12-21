@@ -79,13 +79,21 @@ fn fence(s: &str) -> usize {
         n
     }
 }
-fn atx(s: &str) -> usize {
+pub(super) fn atx(s: &str) -> usize {
     let n = run(s, 0, 35);
     if n <= 6 && (n == s.len() || white(byte(s, n))) {
         n
     } else {
         0
     }
+}
+pub(super) fn heading_body(s: &str, h: usize) -> &str {
+    let mut t = s[h..].trim_end_matches([' ', '\t']);
+    let without = t.trim_end_matches('#');
+    if without.ends_with(' ') || without.ends_with('\t') {
+        t = without;
+    }
+    t.trim_matches([' ', '\t'])
 }
 fn html(s: &str, interrupt: bool) -> Option<&'static str> {
     if !s.starts_with('<') {
@@ -328,12 +336,7 @@ impl Engine {
             let h = atx(s);
             if h > 0 {
                 let mut body = l.trim().cut(h).trim();
-                let mut t = s[h..].trim_end_matches([' ', '\t']);
-                let without = t.trim_end_matches('#');
-                if without.ends_with(' ') || without.ends_with('\t') {
-                    t = without;
-                }
-                body.s = t.trim_matches([' ', '\t']).to_string();
+                body.s = heading_body(s, h).to_string();
                 let mut n = leaf("heading", &ls[start..i]);
                 n.level = h;
                 let id = self.add(parent, n)?;

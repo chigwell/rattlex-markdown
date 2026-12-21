@@ -1,11 +1,11 @@
 [package]
 name = "rxmd_integration"
-version = "0.1.1"
+version = "0.1.2"
 
 [toolchain]
 path = "../../rattlex/rattlex"
 
 [dependencies]
 rattlex_markdown = { path = ".." }
-rattlex_markdown_html = { git = "https://github.com/chigwell/rattlex-markdown-html.git", commit = "c3567638e426fd3b24712238984155aad88fe1e2" }
+rattlex_markdown_html = { git = "https://github.com/chigwell/rattlex-markdown-html.git", commit = "3c95f03a0d90ebf19f9472bd88d5aa47fbafea9f" }
 rattle_json = { git = "https://github.com/chigwell/rattle-json.git", commit = "10e34071dc36de612f11ca9057361149b7d51dca" }
