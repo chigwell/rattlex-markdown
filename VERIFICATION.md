@@ -1,6 +1,6 @@
 # Verification of Rattlex Markdown 0.1.3
 
-The [CLI workflow](https://github.com/chigwell/rattlex-markdown-cli/actions/workflows/ci.yml) builds the runtime executable and a separate `//:rxmd.proved` binary with AnTT contract checks. The latter target includes JSON export only. Its current contracts permit I/O. A successful build does not establish equivalence with the entire grammar.
+The [CLI workflow](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50862533102) builds the runtime executable and a separate `//:rxmd.proved` binary with AnTT contract checks. The latter target includes JSON export only. Its current contracts permit I/O. A successful build does not establish equivalence with the entire grammar.
 
 ## Checked functions and open work
 
@@ -24,8 +24,8 @@ See the [locked dependencies](https://github.com/chigwell/rattlex-markdown-cli/b
 
 ## Runtime checks
 
-- [Parser CI](https://github.com/chigwell/rattlex-markdown/actions/workflows/ci.yml) compares all 652 HTML fragments, validates trees and checks that byte-at-a-time, seeded partitions and every single split up to 32 bytes preserve the same AST in both storage modes. It also compares event output with tree rendering in trusted and safe modes. Event checks cover nested image descriptions, URI policy, partial spool buffers, limits and fallback. The GFM subset has its own checks.
-- [CLI CI](https://github.com/chigwell/rattlex-markdown-cli/actions/workflows/ci.yml) checks all 652 examples with both executables and compares their JSON trees byte for byte. The checker rejects a missing file, an extra space and a newline added to the empty example. Additional tests exercise invalid UTF-8, output collisions, temporary-file failures and stdout write errors.
+- [Parser CI](https://github.com/chigwell/rattlex-markdown/actions/runs/50862446092) compares all 652 HTML fragments, validates trees and checks that byte-at-a-time, seeded partitions and every single split up to 32 bytes preserve the same AST in both storage modes. It also compares event output with tree rendering in trusted and safe modes. Event checks cover nested image descriptions, URI policy, partial spool buffers, limits and fallback. The GFM subset has its own checks.
+- [CLI CI](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50862533102) checks all 652 examples with both executables and compares their JSON trees byte for byte. The checker rejects a missing file, an extra space and a newline added to the empty example. Additional tests exercise invalid UTF-8, output collisions, temporary-file failures and stdout write errors.
 - [Structural regressions](tests/stress.rt) cover short nodes, late definitions, unmatched brackets, long emphasis runs and a large paragraph. [Measurements](benchmarks/) describe a separate set of workloads. None of these samples bounds worst-case memory or time.
 
 ## Stable release requirements
