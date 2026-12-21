@@ -91,3 +91,12 @@ The largest stress case matched cmark on **512 MiB** of prose, the default input
 ## Extension coverage
 
 The [extension runner](integration/gfm.rt) checks 24 HTML outputs and one crash-only case from [cmark-gfm's extension suite](https://github.com/github/cmark-gfm/blob/7fe8904ee31fa24b772ae565c4908b1394850de6/test/extensions.txt) by Yuki Izumi (CC BY-SA 4.0). It covers tables, strikethrough, autolinks, tag filtering and task lists. The separate footnote and interoperability sections use a different extension profile and are outside this count.
+
+## Development checks
+
+On main, `bazel build --jobs=1 //:rattlex_markdown.proved` checks the parser
+with proof-enabled tree, Unicode and entity dependencies. This selection
+excludes the JSON importer, which the parser never calls. The source parser
+is identical to the runtime target. The Rust dialect of Rattlex has permissive
+default I/O contracts. This check alone cannot establish the grammar,
+termination or stream equivalence properties in [the verification notes](VERIFICATION.md).
