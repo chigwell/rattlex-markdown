@@ -29,19 +29,19 @@ impl Parser {
             let text = std::str::from_utf8(&self.memory).map_err(|_| String::from("invalid line"))?;
             text.split('\n').all(|s| flat.line(s, &mut sink))
         };
-        if complete {
+        if complete && flat.fence_width == 0 {
+            flat.end(&mut sink);
             return Ok(Output::Events(sink));
         }
-        // Arbitrary containers, fences, definitions and multi-line paragraphs
-        // always use the normal block parser. Keep its tree for exact fallback.
+        drop(flat);
+        // Keep the normal block tree for ambiguous containers and references.
+        // Inline fallback is local to the affected paragraph or heading.
         let bytes = self.size;
         let engine = self.prepare()?;
         if !engine.todo.is_empty() {
-            for tokenize in [false, true] {
-                sink.reset(bytes);
-                if engine.visit(&mut sink, tokenize) {
-                    return Ok(Output::Events(sink));
-                }
+            sink.reset(bytes);
+            if engine.visit(&mut sink) {
+                return Ok(Output::Events(sink));
             }
         }
         drop(sink);
@@ -49,59 +49,200 @@ impl Parser {
     }
 }
 
-// A letter or non-ASCII byte cannot start a block marker. Require an empty
-// line or EOF after such a paragraph, ruling out setext and lazy continuation.
+// Only accept paragraphs whose first byte cannot introduce a competing
+// block. A leading link must also pass the inline destination check.
+fn prose(s: &str) -> bool {
+    let first = byte(s, 0);
+    first.is_ascii_alphabetic() || !first.is_ascii()
+        || (first == b'[' && !s.contains("]:"))
+        || matches!(first, b'!' | b'|' | b'(' | b'"' | b'\'')
+        || (first == b'`' && !s.starts_with("```"))
+        || (s.starts_with("**") && !blocks::rule(s))
+}
+
 struct Flat {
     paragraph: Node,
     heading: Node,
+    quote: Node,
+    list: Node,
+    item: Node,
+    code: Node,
+    fence_width: usize,
+    fence_mark: u8,
     after_paragraph: bool,
+    trimmed: bool,
+    open: u8,
+    last_list: u8,
     remaining: usize,
     depth: usize,
 }
 
 impl Flat {
     fn new(options: Options) -> Self {
+        let mut list = Node::new("list");
+        list.tight = true;
         Self {
             paragraph: Node::new("paragraph"),
             heading: Node::new("heading"),
+            quote: Node::new("block_quote"),
+            list,
+            item: Node::new("item"),
+            code: Node::new("code_block"),
+            fence_width: 0,
+            fence_mark: 0,
             after_paragraph: false,
+            trimmed: false,
+            open: 0,
+            last_list: 0,
             remaining: options.max_nodes - 1,
             depth: options.max_depth,
         }
     }
 
-    fn line<S: Sink>(&mut self, s: &str, sink: &mut S) -> bool {
-        if s.is_empty() {
-            self.after_paragraph = false;
-            return true;
+    fn end<S: Sink>(&mut self, sink: &mut S) {
+        if self.after_paragraph {
+            sink.event(Event::Leave(&self.paragraph, false));
+        } else if self.open == b'>' {
+            sink.event(Event::Leave(&self.paragraph, false));
+            sink.event(Event::Leave(&self.quote, false));
+        } else if self.open != 0 {
+            sink.event(Event::Leave(&self.list, false));
+            self.last_list = self.open;
         }
-        if self.after_paragraph || self.remaining == 0 {
+        self.open = 0;
+        self.after_paragraph = false;
+    }
+
+    // One paragraph per quote, one line per tight bullet. An indented
+    // continuation or a loose item needs the ordinary container algorithm.
+    fn container<S: Sink>(&mut self, mark: u8, start: usize, body: &str, sink: &mut S) -> bool {
+        if self.depth == 0 || !prose(body) || (self.open != 0 && self.open != mark) {
             return false;
         }
-        self.remaining -= 1;
-        let first = byte(s, 0);
-        let (block, body) = if first == b'#' {
-            let level = blocks::atx(s);
-            if level == 0 { return false; }
-            self.heading.level = level;
-            (&self.heading, blocks::heading_body(s, level))
-        } else {
-            if first.is_ascii() && !first.is_ascii_alphabetic() { return false; }
-            self.after_paragraph = true;
-            (&self.paragraph, s.trim_end_matches([' ', '\t']))
-        };
-        sink.event(Event::Enter(block, false));
-        if !inline(body, sink, &mut self.remaining, self.depth) {
+        let first = self.open == 0;
+        if mark == b'>' {
+            let count = if first { 2 } else { 1 };
+            if self.remaining < count || body.ends_with([' ', '\t']) { return false; }
+            self.remaining -= count;
+            if first {
+                sink.event(Event::Enter(&self.quote, false));
+                sink.event(Event::Enter(&self.paragraph, false));
+            } else {
+                sink.event(Event::Text("\n"));
+            }
+            self.open = mark;
+            return inline(body, sink, &mut self.remaining, self.depth);
+        }
+        let count = if first { 3 } else { 2 };
+        if self.remaining < count || self.last_list == mark { return false; }
+        self.remaining -= count;
+        if first {
+            self.list.start = start;
+            let kind = if mark == b'.' || mark == b')' { "ordered" } else { "bullet" };
+            if self.list.literal.as_str() != kind { self.list.literal = String::from(kind); }
+            sink.event(Event::Enter(&self.list, false));
+        }
+        self.open = mark;
+        sink.event(Event::Enter(&self.item, true));
+        sink.event(Event::Enter(&self.paragraph, true));
+        if !inline(body.trim_end_matches([' ', '\t']), sink, &mut self.remaining, self.depth) {
             return false;
         }
-        sink.event(Event::Leave(block, false));
+        sink.event(Event::Leave(&self.paragraph, true));
+        sink.event(Event::Leave(&self.item, true));
         true
     }
 
+    fn line<S: Sink>(&mut self, s: &str, sink: &mut S) -> bool {
+        if self.fence_width != 0 {
+            if s.contains(['\r', '\0']) { return false; }
+            let text = s.trim_start_matches(' ');
+            let count = run(text, 0, self.fence_mark);
+            if s.len() - text.len() <= 3 && count >= self.fence_width
+                && syntax::skip(text, count) == text.len()
+            {
+                sink.event(Event::Enter(&self.code, false));
+                sink.event(Event::Leave(&self.code, false));
+                self.code.literal.clear();
+                self.fence_width = 0;
+            } else {
+                self.code.literal.push_str(s);
+                self.code.literal.push('\n');
+            }
+            return true;
+        }
+        if s.is_empty() {
+            if self.open != 0 || self.after_paragraph { self.end(sink); }
+            return true;
+        }
+        if self.remaining == 0 { return false; }
+        let first = byte(s, 0);
+        if !self.after_paragraph {
+            if matches!(first, b'>' | b'-' | b'+' | b'*') && byte(s, 1) == b' ' {
+                return self.container(first, 0, &s[2..], sink);
+            }
+            if first.is_ascii_digit() {
+                let mut i = 1;
+                while i < 10 && byte(s, i).is_ascii_digit() { i += 1; }
+                let mark = byte(s, i);
+                if i > 9 || !matches!(mark, b'.' | b')') || byte(s, i + 1) != b' ' { return false; }
+                let Ok(start) = s[..i].parse::<usize>() else { return false; };
+                return self.container(mark, start, &s[i + 2..], sink);
+            }
+        }
+        if self.open != 0 { return false; }
+        self.last_list = 0;
+        self.remaining -= 1;
+        if !self.after_paragraph && first == b'#' {
+            let level = blocks::atx(s);
+            if level == 0 { return false; }
+            self.heading.level = level;
+            sink.event(Event::Enter(&self.heading, false));
+            if !inline(blocks::heading_body(s, level), sink, &mut self.remaining, self.depth) {
+                return false;
+            }
+            sink.event(Event::Leave(&self.heading, false));
+            return true;
+        }
+        if !self.after_paragraph && (first == b'`' || first == b'~') {
+            let width = blocks::fence(s);
+            if width > 0 {
+                if s.contains(['\r', '\0']) { return false; }
+                self.fence_width = width;
+                self.fence_mark = first;
+                self.code.info = unescape(s[width..].trim_matches([' ', '\t']));
+                return true;
+            }
+        }
+        if !prose(s) { return false; }
+        if self.after_paragraph {
+            // A hard break or a trailing tab needs the original untrimmed line.
+            if self.trimmed { return false; }
+            sink.event(Event::Text("\n"));
+        } else {
+            sink.event(Event::Enter(&self.paragraph, false));
+            self.after_paragraph = true;
+        }
+        let body = s.trim_end_matches([' ', '\t']);
+        self.trimmed = body.len() != s.len();
+        inline(body, sink, &mut self.remaining, self.depth)
+    }
+
     fn spooled<S: Sink>(&mut self, file: &mut File, sink: &mut S) -> Result<bool, String> {
-        let mut reader = BufReader::with_capacity(65536, file);
+        let mut reader = BufReader::with_capacity(131072, file);
         let mut row = Vec::new();
         loop {
+            // Borrow every complete line in a buffer at once. Only a line
+            // crossing a buffer boundary needs a separate allocation.
+            let chunk = reader.fill_buf().map_err(|_| String::from("spool read failed"))?;
+            if chunk.is_empty() { return Ok(true); }
+            if let Some(last) = chunk.iter().rposition(|&c| c == 10) {
+                let text = std::str::from_utf8(&chunk[..last])
+                    .map_err(|_| String::from("invalid spool data"))?;
+                if !text.split('\n').all(|s| self.line(s, sink)) { return Ok(false); }
+                reader.consume(last + 1);
+                continue;
+            }
             row.clear();
             let n = reader.read_until(10, &mut row).map_err(|_| String::from("spool read failed"))?;
             if n == 0 { return Ok(true); }
@@ -112,8 +253,28 @@ impl Flat {
     }
 }
 
+// Probe one block before emitting it. A late ambiguity in this block must
+// not discard all earlier output or force unrelated paragraphs to tokenize.
+struct Probe {}
+impl Sink for Probe {
+    fn reset(&mut self, _bytes: usize) {}
+    fn event(&mut self, _event: Event<'_>) {}
+}
+
+fn rows<S: Sink>(body: &[Line], sink: &mut S, remaining: &mut usize, depth: usize) -> bool {
+    for (i, row) in body.iter().enumerate() {
+        if i > 0 {
+            if *remaining == 0 || body[i - 1].s.ends_with(' ') { return false; }
+            *remaining -= 1;
+            sink.event(Event::Text("\n"));
+        }
+        if !inline(&row.s, sink, remaining, depth) { return false; }
+    }
+    true
+}
+
 impl Engine {
-    fn visit<S: Sink>(&self, sink: &mut S, tokenize: bool) -> bool {
+    fn visit<S: Sink>(&self, sink: &mut S) -> bool {
         // CommonMark block IDs and pending inline jobs are both in preorder.
         // Only containers need a stack, independent of their child count.
         let mut stack: Vec<(&Node, usize, bool)> = Vec::new();
@@ -133,17 +294,11 @@ impl Engine {
             if node.kind == "paragraph" || node.kind == "heading" {
                 let Some((id, body)) = jobs.next() else { return false; };
                 if *id != index { return false; }
-                if tokenize {
-                    if !self.tokens_into(body, &mut remaining, sink) { return false; }
-                } else {
-                    for (i, row) in body.iter().enumerate() {
-                        if i > 0 {
-                            if remaining == 0 || body[i - 1].s.ends_with(' ') { return false; }
-                            remaining -= 1;
-                            sink.event(Event::Text("\n"));
-                        }
-                        if !inline(&row.s, sink, &mut remaining, self.options.max_depth) { return false; }
-                    }
+                let mut trial = remaining;
+                if rows(body, &mut Probe {}, &mut trial, self.options.max_depth) {
+                    if !rows(body, sink, &mut remaining, self.options.max_depth) { return false; }
+                } else if !self.tokens_into(body, &mut remaining, sink) {
+                    return false;
                 }
             }
             sink.event(Event::Leave(node, tight));
@@ -184,19 +339,46 @@ fn next_mark(bytes: &[u8], mut i: usize) -> usize {
     i
 }
 
-// Accept independent, balanced pairs only. The general tokenizer resolves
-// nesting, images, cross-line pairs, entities, HTML and all reference links.
+// A bracket inside a matched code span is literal. When a backtick run
+// fails to close, let the general tokenizer decide whether it is text.
+fn label_end(s: &str, start: usize) -> Option<usize> {
+    let first = start + s[start..].find(']')?;
+    let Some(off) = s[start..first].find('`') else { return Some(first); };
+    let mut i = start + off;
+    loop {
+        let begin = run(s, i, b'`');
+        let width = begin - i;
+        let after = inline::tick_end(s, begin, width)? + width;
+        i = after + s[after..].find(['`', ']'])?;
+        if byte(s, i) == b']' { return Some(i); }
+    }
+}
+
+// A label can contain balanced markup. Brackets inside a label, overlapping
+// delimiters and cross-line pairs still use the full tokenizer.
 fn inline<S: Sink>(s: &str, sink: &mut S, remaining: &mut usize, depth: usize) -> bool {
+    spans(s, sink, remaining, depth, false, false)
+}
+
+fn spans<S: Sink>(
+    s: &str, sink: &mut S, remaining: &mut usize, depth: usize, label: bool, alt: bool,
+) -> bool {
     let bytes = s.as_bytes();
     let mut i = 0;
+    // Keep at most one outer delimiter around independent inner pairs.
+    let mut outer = 0;
+    let mut outer_width = 0;
     while i < bytes.len() {
         let j = next_mark(bytes, i);
-        if j > i {
+        let image = j > i && j < bytes.len() && bytes[j] == b'[' && bytes[j - 1] == b'!';
+        let text_end = if image { j - 1 } else { j };
+        if text_end > i {
             if *remaining == 0 { return false; }
             *remaining -= 1;
-            sink.event(Event::Text(&s[i..j]));
+            sink.event(Event::Text(&s[i..text_end]));
         }
         if j == bytes.len() { break; }
+        let available = if outer != 0 { depth - 1 } else { depth };
         match bytes[j] {
             b'`' => {
                 if *remaining == 0 { return false; }
@@ -206,44 +388,91 @@ fn inline<S: Sink>(s: &str, sink: &mut S, remaining: &mut usize, depth: usize) -
                 let text = &s[start..stop];
                 if text.contains(['\r', '\0']) { return false; }
                 *remaining -= 1;
-                sink.event(Event::Code(inline::code_text(text)));
+                let code = inline::code_text(text);
+                sink.event(if alt { Event::Text(code) } else { Event::Code(code) });
                 i = stop + width;
+            }
+            b'&' => {
+                if *remaining == 0 { return false; }
+                *remaining -= 1;
+                if let Some((a, b, n)) = rattlex_html_entities::decode_one(&s[j..]) {
+                    let mut buf = [0u8; 4];
+                    sink.event(Event::Text(a.encode_utf8(&mut buf)));
+                    if let Some(c) = b {
+                        sink.event(Event::Text(c.encode_utf8(&mut buf)));
+                    }
+                    i = j + n;
+                } else {
+                    sink.event(Event::Text("&"));
+                    i = j + 1;
+                }
             }
             b'*' | b'_' => {
                 let mark = bytes[j];
                 let start = run(s, j, mark);
                 let width = start - j;
+                let (opens, closes) = inline::flanking(s, j, start);
+                if outer == mark && closes {
+                    if width != outer_width || opens { return false; }
+                    if !alt {
+                        let n = Node::new(if width == 2 { "strong" } else { "emph" });
+                        sink.event(Event::Leave(&n, false));
+                    }
+                    outer = 0;
+                    i = start;
+                    continue;
+                }
+                if available == 0 || *remaining < 2 || width > 2 || !opens { return false; }
                 let end = next_mark(bytes, start);
-                if depth == 0 || *remaining < 2 || width > 2 || end == start || byte(s, end) != mark
-                    || run(s, end, mark) - end != width
-                    || !inline::flanking(s, j, start).0 || !inline::flanking(s, end, end + width).1
-                { return false; }
-                *remaining -= 2;
-                sink.event(Event::Emphasis(&s[start..end], width == 2));
-                i = end + width;
+                if end > start && byte(s, end) == mark && run(s, end, mark) - end == width
+                    && inline::flanking(s, end, end + width).1
+                {
+                    *remaining -= 2;
+                    let text = &s[start..end];
+                    sink.event(if alt { Event::Text(text) } else { Event::Emphasis(text, width == 2) });
+                    i = end + width;
+                } else {
+                    if outer != 0 || closes { return false; }
+                    outer = mark;
+                    outer_width = width;
+                    *remaining -= 1;
+                    if !alt {
+                        let n = Node::new(if width == 2 { "strong" } else { "emph" });
+                        sink.event(Event::Enter(&n, false));
+                    }
+                    i = start;
+                }
             }
             b'[' => {
-                if depth == 0 || (j > 0 && bytes[j - 1] == b'!') { return false; }
-                let Some(n) = s[j + 1..].find(']') else { return false; };
-                let end = j + 1 + n;
-                let label = &s[j + 1..end];
-                // Each label byte can produce at most one text node. A
-                // conservative overestimate only selects the full parser.
-                if *remaining <= n || next_mark(label.as_bytes(), 0) != n || byte(s, end + 1) != b'(' {
-                    return false;
-                }
+                if label || available == 0 { return false; }
+                let Some(end) = label_end(s, j + 1) else { return false; };
+                let body = &s[j + 1..end];
+                let n = body.len();
+                if *remaining <= n || byte(s, end + 1) != b'(' { return false; }
                 let Some((url, title, after)) = link_parts(s, end + 1) else { return false; };
-                if s[end + 1..after].contains('\r') { return false; }
+                if s[end + 1..after].contains(['\r', '\0']) { return false; }
+                // The tokenizer may split spaces and punctuation inside a
+                // label. Charge one node per byte as a conservative bound.
                 *remaining -= n + 1;
-                if needs_unescape(url) || needs_unescape(title) {
-                    sink.event(Event::Link(label, &unescape(url), &unescape(title)));
+                if !image && next_mark(body.as_bytes(), 0) == n {
+                    if needs_unescape(url) || needs_unescape(title) {
+                        sink.event(Event::Link(body, &unescape(url), &unescape(title)));
+                    } else {
+                        sink.event(Event::Link(body, url, title));
+                    }
                 } else {
-                    sink.event(Event::Link(label, url, title));
+                    let mut node = Node::new(if image { "image" } else { "link" });
+                    node.url = unescape(url);
+                    node.title = unescape(title);
+                    sink.event(Event::Enter(&node, false));
+                    let mut budget = n;
+                    if !spans(body, sink, &mut budget, available - 1, true, image) { return false; }
+                    sink.event(Event::Leave(&node, false));
                 }
                 i = after;
             }
             _ => return false,
         }
     }
-    true
+    outer == 0
 }

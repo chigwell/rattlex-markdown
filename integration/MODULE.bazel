@@ -1,4 +1,4 @@
-module(name = "rxmd_integration", version = "0.1.2")
+module(name = "rxmd_integration", version = "0.1.3")
 
 # BEGIN rpack dependencies
 bazel_dep(name = "rattlex")

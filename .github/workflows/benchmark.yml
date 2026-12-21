@@ -33,9 +33,6 @@ jobs:
           sha256sum -c SHA256SUMS
           tar -xzf rxmd-linux-x86_64.tar.gz ./rxmd
           mv rxmd rxmd-candidate
-          gh release download v0.1.1 -R "$repo" -p rxmd-linux-x86_64.tar.gz -D previous
-          (cd previous && sha256sum -c ../../benchmarks/results/v0.1.1/SHA256SUMS && tar -xzf rxmd-linux-x86_64.tar.gz ./rxmd)
-          mv previous/rxmd rxmd-0.1.1
       - name: Build the comparison environment
         run: |
           cp benchmarks/bench.rt target/
@@ -57,21 +54,18 @@ jobs:
           git rev-parse HEAD >> target/environment.txt
           sha256sum target/readme.md target/docs.md >> target/environment.txt
           docker run --rm -i --network none --cpus 1 --memory 4g -v "$PWD/target:/bench" comparison bash -es <<'MEASURE'
-          dpkg-query -W cmark cmark-gfm pulldown-cmark python3-markdown node-markdown-it php-league-commonmark >> /bench/environment.txt
+          dpkg-query -W cmark-gfm pulldown-cmark python3-markdown node-markdown-it php-league-commonmark >> /bench/environment.txt
           cmark-0312 --version >> /bench/environment.txt 2>&1
           md2html --version >> /bench/environment.txt 2>&1
           (
           set -eu
           export LC_ALL=C.UTF-8
           /bench/rxmd-candidate --version >> /bench/environment.txt
-          /bench/rxmd-0.1.1 --version >> /bench/environment.txt
-          sha256sum /bench/rxmd-candidate /bench/rxmd-0.1.1 >> /bench/environment.txt
+          sha256sum /bench/rxmd-candidate >> /bench/environment.txt
           cd /tmp
           command_for() {
               case "$1" in
                 rxmd) cmd=(/bench/rxmd-candidate --unsafe) ;;
-                rxmd-0.1.1) cmd=(/bench/rxmd-0.1.1 --unsafe) ;;
-                cmark) cmd=(cmark --unsafe) ;;
                 cmark-0.31.2) cmd=(cmark-0312 --unsafe) ;;
                 MD4C) cmd=(md2html --commonmark --xhtml) ;;
                 cmark-gfm) cmd=(cmark-gfm --unsafe) ;;
@@ -81,7 +75,7 @@ jobs:
                 league-commonmark) cmd=(php -r 'require "/usr/share/php/League/CommonMark/autoload.php"; echo (new League\CommonMark\CommonMarkConverter())->convert(stream_get_contents(STDIN));') ;;
               esac
           }
-          engines=(rxmd rxmd-0.1.1 cmark-0.31.2 cmark cmark-gfm MD4C pulldown-cmark Python-Markdown markdown-it league-commonmark)
+          engines=(rxmd cmark-0.31.2 cmark-gfm MD4C pulldown-cmark Python-Markdown markdown-it league-commonmark)
           measure() {
               /bench/bench make "$1" "$2" input.md
               cmark-0312 --unsafe < input.md > reference
@@ -90,7 +84,7 @@ jobs:
                   /usr/bin/time -f %M -o "$engine.rss" "${cmd[@]}" < input.md > output
                   /bench/bench classify reference output > "$engine.check"
                   echo "$1 $2 $engine $(cat "$engine.check")" >&2
-                  if [[ $engine == rxmd* ]]; then test "$(cat "$engine.check")" = exact; fi
+                  if [[ $engine == rxmd ]]; then test "$(cat "$engine.check")" = exact; fi
                   : > "$engine.times"
               done
               for (( pass=1; pass<=21; pass++ )); do
@@ -113,8 +107,6 @@ jobs:
           }
           measure guide 128
           measure text 1024
-          # Only time the native engines on the larger workloads.
-          engines=(rxmd rxmd-0.1.1 cmark-0.31.2 cmark cmark-gfm MD4C pulldown-cmark)
           measure readme 1024
           measure guide 1024
           measure text 4096

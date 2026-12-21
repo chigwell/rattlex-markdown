@@ -26,6 +26,27 @@ fn event_checks() {
             "Prior\n\nSee [late].\n\n[late]: /url",
             "Prior\n\n*two\nlines*",
             "Prior\n\nA ***nested*** span",
+            "Prior\n\n![alt](x)\n",
+            "Prior\n\n![<b> *nested* & text](javascript:bad)",
+            "Before ![a **b** `<c>` &amp; \"quotes\"](/x \"&lt;t&gt;\") after",
+            "![![**inner**](a) [x](bad)\nline  \nbreak](outer)",
+            "[![label](javascript:bad)](https://example.org/)",
+            "![<https://example.org/> and <b>*hi*</b>][id]\n\n[id]: /img",
+            "> **Quote**\n> [*words*](https://example.org/)\n\n- first\n- second &amp; last",
+            "One **strong and *nested* phrase** here",
+            "A co_de name, an _italic_ and [**more**](/x).",
+            "Read [`#[test]` **examples**](guide.md).",
+            "![`a]b` **x** &amp; y](url \"title\")",
+            "2. **First**\n3. Second\n\n* Bullet\n* Second\n\n> Quote\n> Continued",
+            "Line one\nLine two\n\n~~~txt\n  body & <html>\n ~~~\n\nAfter",
+            "One\n\n```lang&amp;\n\n  a\n  ````\n\n![x](y)",
+            "Before\n\n- tight\n- list\n\n- loose\n\n# Header",
+            "Intro\n\n> Words\n> with **multiple\n> lines**\n\n# Last",
+            "Text.\n\n3) first\n4) second\n\n3. different marker",
+            "x\n\nText  \ntrailing\n\n### Heading",
+            "Intro\n\n```\nUnclosed",
+            "x\n\n> ![a **b**](y)\n>\n> lazy continuation\ntext",
+            "Intro\n\n![unsafe: <a x=\"\">](javascript:alert(1) \"x&amp;y\")",
             "A [**nested** link](javascript:bad) plus <b>x</b> and &amp;.",
             &format!("{}🍺[label](url) {}>\"text\"", long, long),
         ] {
@@ -39,8 +60,6 @@ fn event_checks() {
             }
         }
         for input in [
-            "Prior\n\n![alt](x)\n",
-            "Prior\n\n![<b> *nested* & text](javascript:bad)",
             "Prior\n\nText with \0 here",
         ] {
             let (s, visited) = converted(input, opts, true, true, false).unwrap();
@@ -49,7 +68,9 @@ fn event_checks() {
         }
         for input in [
             "x **b**", "- a\n- b", "a [b c](d)", "a\n\nb", "a\nz",
-            "a [*b*](d)", "a ***b***", "a &amp; b", "<http://example.com>",
+            "![a *b*](x)", "![a ![b](c)](d)", "[![a](x)](y)", "> a\n> b", "- x\n\n- y",
+            "aa\nb\nc\n", "1. a\n2. b", "2) x", "```\nx\n```", "text\n\n> quote\n> two",
+            "a **b *x* c**", "![`a]b`](y)", "+ a\n+ b", "[*a*](d)", "a [*b*](d)", "a ***b***", "a &amp; b", "<http://example.com>",
         ] {
             for max_nodes in 0..15 {
                 for max_depth in 0..4 {
@@ -67,6 +88,18 @@ fn event_checks() {
 
 fn main() {
     event_checks();
+    // Cross a spool read boundary in a multibyte scalar, then in a long
+    // line without a delimiter. Exercise both EOF and a final LF.
+    for text in [
+        format!("{}🍺\nnext\n\n![caption](img)", "x".repeat(131071)),
+        format!("Start\n\n{}\n\n> a\n> b\n", "word ".repeat(60000)),
+    ] {
+        let doc = rattlex_markdown::parse(&text).unwrap();
+        let opts = Options { spool_threshold: 0, ..Options::default() };
+        let (actual, events) = converted(&text, opts, true, true, false).unwrap();
+        assert!(events);
+        assert_eq!(actual, rattlex_markdown_html::render(&doc, true));
+    }
     let file = std::env::args()
         .nth(1)
         .unwrap_or_else(|| "spec.json".to_string());

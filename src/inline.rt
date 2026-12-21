@@ -606,18 +606,20 @@ impl Engine {
     ) -> bool {
         let mut joined = String::new();
         let text = inline_source(body, &mut joined);
-        if text.contains('\0') || text.contains("![") { return false; }
+        if text.contains('\0') { return false; }
         let Ok(tokens) = self.tokenize(text) else { return false; };
         let mut stack: Vec<Node> = Vec::new();
+        // The outermost image opens a quoted attribute. While inside it,
+        // suppress all tags, including nested links and nested images.
+        let mut alt = 0;
         for t in tokens {
             let close = if t.kind == "end" { 1 } else { t.closes };
             for _ in 0..close {
                 let Some(n) = stack.pop() else { return false; };
-                sink.event(Event::Leave(&n, false));
+                if alt > stack.len() { alt = 0; }
+                if alt == 0 { sink.event(Event::Leave(&n, false)); }
             }
             if t.kind == "end" { continue; }
-            // Images require the renderer's separate alt-text context.
-            if t.kind == "image" { return false; }
             let count = match t.kind {
                 "delimiter" => t.opens.len() + if t.remaining == 0 { 0 } else { 1 },
                 "auto" => 2,
@@ -626,6 +628,8 @@ impl Engine {
             if count > *remaining { return false; }
             *remaining -= count;
             match t.kind {
+                "code" | "auto" | "html_inline" if alt > 0 => sink.event(Event::Text(&t.text)),
+                "softbreak" | "linebreak" if alt > 0 => sink.event(Event::Text(" ")),
                 "text" => sink.event(Event::Text(&t.text)),
                 "code" => sink.event(Event::Code(&t.text)),
                 "auto" => sink.event(Event::Link(&t.text, &t.url, "")),
@@ -635,15 +639,18 @@ impl Engine {
                     }
                     for &width in t.opens.iter().rev() {
                         let node = Node::new(if width == 2 { "strong" } else { "emph" });
-                        sink.event(Event::Enter(&node, false));
+                        if alt == 0 { sink.event(Event::Enter(&node, false)); }
                         stack.push(node);
                     }
                 }
-                "link" => {
-                    let mut n = Node::new("link");
+                "link" | "image" => {
+                    let mut n = Node::new(t.kind);
                     n.url = t.url;
                     n.title = t.title;
-                    sink.event(Event::Enter(&n, false));
+                    if alt == 0 {
+                        sink.event(Event::Enter(&n, false));
+                        if t.kind == "image" { alt = stack.len() + 1; }
+                    }
                     stack.push(n);
                 }
                 "html_inline" | "softbreak" | "linebreak" => {

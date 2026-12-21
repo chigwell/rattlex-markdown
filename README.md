@@ -2,11 +2,11 @@
 
 Parse UTF-8 Markdown into an editable [document tree](https://github.com/chigwell/rattlex-markdown-ast) in Rattlex. Use [rxmd](https://github.com/chigwell/rattlex-markdown-cli) to convert files or stdin to HTML and versioned JSON.
 
-**CommonMark 0.31.2 — 652/652 examples** in [library CI](https://github.com/chigwell/rattlex-markdown/actions/runs/50852439199) and [CLI CI](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50852563484). The [integration suite](integration/main.rt) compares the exact UTF-8 bytes of each HTML fragment in trusted-input mode. This 0.x runtime preview has partial [formal verification](VERIFICATION.md).
+**CommonMark 0.31.2 — 652/652 examples** in [library CI](https://github.com/chigwell/rattlex-markdown/actions/workflows/ci.yml) and [CLI CI](https://github.com/chigwell/rattlex-markdown-cli/actions/workflows/ci.yml). The [integration suite](integration/main.rt) compares the exact UTF-8 bytes of each HTML fragment in trusted-input mode. This 0.x runtime preview has partial [formal verification](VERIFICATION.md).
 
-[Download rxmd for Linux x86-64 with AVX2](https://github.com/chigwell/rattlex-markdown-cli/releases/tag/v0.1.2) or install the libraries below. The CLI defaults to escaped HTML and filtered links. Use `--unsafe` only with trusted Markdown.
+[Download rxmd for Linux x86-64 with AVX2](https://github.com/chigwell/rattlex-markdown-cli/releases) or install the libraries below. The CLI defaults to escaped HTML and filtered links. Use `--unsafe` only with trusted Markdown.
 
-## Run rxmd 0.1.2
+## Run rxmd 0.1.3
 
 ```sh
 rxmd README.md > README.html
@@ -18,39 +18,16 @@ rxmd --ast README.md
 
 ## Performance
 
-[rxmd 0.1.2](https://github.com/chigwell/rattlex-markdown-cli/releases/tag/v0.1.2) converted the 1 MiB guide to HTML in **4.043 ms**. The previous release took 25.836 ms on the same machine. The new path can render text, links, emphasis and code without allocating a tree node for each inline element.
-
-On [one Linux x86-64 runner](https://github.com/chigwell/rattlex-markdown/actions/runs/50855141316), rxmd beat cmark 0.31.2 on **all six original inputs** and **eight of ten** with the additional workloads. The manual and image-heavy document took longer than with both cmark and rxmd 0.1.1.
-
-![Time per conversion for both rxmd versions and cmark. Ratios above one favor rxmd 0.1.2.](benchmarks/charts/cmark.png)
-
-### Native CLI times
-
-Median milliseconds for 21 fresh processes per cell, including startup, stdin and HTML output to `/dev/null`. **Bold** marks the shortest time among byte-identical outputs. The first six rows are the original suite.
-
-| Input | rxmd 0.1.2 | rxmd 0.1.1 | cmark 0.31.2 | cmark 0.30.2 | cmark-gfm | MD4C 0.6.0 | pulldown-cmark |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Guide 128 KiB | **1.238** | 4.222 | 3.214 | 3.528 | 3.985 | 1.554 | 2.492 |
-| Guide 1 MiB | **4.043** | 25.836 | 25.164 | 27.361 | 37.122 | 6.523 | 11.765 |
-| README 1 MiB | **6.604** | 13.086 | 9.926 | 10.517 | 11.569 | — | 6.908 |
-| Text 1 MiB | **2.206** | 2.847 | 4.250 | 4.417 | 4.732 | 3.207 | 3.696 |
-| Text 4 MiB | **6.122** | 8.585 | 15.130 | 15.792 | 16.571 | 10.179 | 10.339 |
-| Text 10 MiB | **17.427** | 24.705 | 37.733 | 39.264 | 40.316 | 23.489 | 20.493 |
-| Manual 182 KiB | 4.828 | 4.649 | 3.167 | 3.288 | 3.387 | — | **2.668** |
-| Varied 1 MiB | **3.985** | 26.472 | 28.161 | 35.192 | 40.726 | 6.585 | 11.418 |
-| Nested 1 MiB | 38.750 | 75.754 | 49.297 | 57.016 | 93.361 | **12.368** | 24.139 |
-| Images 1 MiB | 53.666 | 52.204 | 39.281 | 46.821 | 71.126 | **10.370** | 20.086 |
-
-MD4C produced different HTML for the README and manual (—). On the eight matching inputs, rxmd was faster six times. MD4C was **3.13× faster on nested markup** and **5.18× faster on images**. Both cmark and rxmd ran with `--unsafe` on trusted input, with extensions off. These results apply to CLI conversion on this machine. Safe mode, JSON export and long-running library use can give different rankings.
-
-[Raw samples, memory, additional CLIs and reproduction steps](benchmarks/)
+The CLI renders ordinary blocks and image descriptions using buffered events.
+See the [current CLI comparison](https://github.com/chigwell/rattlex-markdown/tree/main/benchmarks)
+for measured times, memory and byte-level output checks on ten workloads.
 
 ## Use the library
 
 Install [Rattlex v0.0.1](https://github.com/chigwell/rattlex#install-a-release) on x86-64 Linux with AVX2. In an existing [rpack](https://github.com/chigwell/rpack) project, add the parser and renderer.
 
 ```sh
-rpack add rattlex_markdown --git https://github.com/chigwell/rattlex-markdown.git --version '^0.1.2'
+rpack add rattlex_markdown --git https://github.com/chigwell/rattlex-markdown.git --version '^0.1.3'
 rpack add rattlex_markdown_html --git https://github.com/chigwell/rattlex-markdown-html.git --version '^0.1.2'
 ```
 
@@ -75,7 +52,7 @@ Source byte offsets are zero-based with an exclusive end. Lines and columns star
 
 ## Render without editing
 
-Starting with 0.1.2, use `finish_with` when you only need HTML. Pass the same
+Use `finish_with` when you only need HTML. Pass the same
 policy to the event buffer and the tree renderer.
 
 ```rattlex
@@ -93,12 +70,13 @@ fn main() {
 }
 ```
 
-The parser borrows text from ordinary paragraphs and headings. For lists,
-quotes and fences it can reuse the block tree while skipping inline nodes.
-For nesting and late references the ordinary tokenizer can feed the same
-sink. Images, GFM and extensions can require the full tree. The sink
-buffers output privately, so a retry cannot duplicate a prefix on stdout. Conversion still waits for EOF. Use `finish()`
-to obtain editable nodes and source positions.
+The parser can render ordinary paragraphs, headings, tight lists, quotes
+and fenced code directly. The block parser handles other containers and
+reference definitions. Only ambiguous inline content needs the full
+tokenizer. Image descriptions use escaped text, even for nested markup.
+The sink buffers output privately until EOF, so a retry cannot duplicate a
+prefix on stdout. GFM and extensions use the tree. Use `finish()` to obtain
+editable nodes and source positions.
 
 ## Limits and extensions
 
