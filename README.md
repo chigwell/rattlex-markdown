@@ -11,8 +11,8 @@ Parse UTF-8 Markdown into an editable [document tree](https://github.com/chigwel
 Install [Rattlex v0.0.1](https://github.com/chigwell/rattlex#install-a-release) on x86-64 Linux with AVX2. In an existing [rpack](https://github.com/chigwell/rpack) project, add the parser and renderer.
 
 ```sh
-rpack add rattlex_markdown --git https://github.com/chigwell/rattlex-markdown.git --version '^0.1.0'
-rpack add rattlex_markdown_html --git https://github.com/chigwell/rattlex-markdown-html.git --version '^0.1.0'
+rpack add rattlex_markdown --git https://github.com/chigwell/rattlex-markdown.git --version '^0.1.1'
+rpack add rattlex_markdown_html --git https://github.com/chigwell/rattlex-markdown-html.git --version '^0.1.1'
 ```
 
 Add `@rattlex_markdown//:rattlex_markdown` and `@rattlex_markdown_html//:rattlex_markdown_html` to the consumer's Bazel dependencies. The current consumer needs `proved = False`.
