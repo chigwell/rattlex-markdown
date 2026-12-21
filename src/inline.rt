@@ -252,7 +252,9 @@ fn plain_link(s: &str) -> Option<(usize, String)> {
 impl Engine {
     fn tokenize(&self, s: &str) -> Result<Vec<Token>, String> {
         let mut i = 0;
-        let mut result: Vec<Token> = Vec::new();
+        let mut result: Vec<Token> = Vec::with_capacity((s.len() / 8 + 1).min(32));
+        // Spaces inside ordinary one-line prose cannot introduce a hard break.
+        let split_spaces = self.options.gfm || s.contains('\n');
         let mut brackets: Vec<(usize, bool)> = Vec::new();
         let mut disable_before = 0;
         let mut misses = std::collections::HashSet::new();
@@ -425,8 +427,9 @@ impl Engine {
                         && !(self.options.gfm && matches!(byte(s, i - 1), 40 | 34 | 39 | 58 | 47))
                         && !matches!(
                             byte(s, i),
-                            10 | 32 | 92 | 38 | 96 | 42 | 95 | 126 | 91 | 33 | 93 | 60 | 36
+                            10 | 92 | 38 | 96 | 42 | 95 | 126 | 91 | 33 | 93 | 60 | 36
                         )
+                        && !(split_spaces && byte(s, i) == 32)
                     {
                         i += 1;
                     }
@@ -448,14 +451,19 @@ impl Engine {
         Ok(result)
     }
     pub(super) fn inlines(&mut self, parent: usize, body: &[Line]) -> Result<(), String> {
-        let mut text = String::new();
-        for (i, row) in body.iter().enumerate() {
-            if i > 0 {
-                text.push('\n');
+        let mut joined = String::new();
+        let text = if body.len() == 1 {
+            body[0].s.as_str()
+        } else {
+            for (i, row) in body.iter().enumerate() {
+                if i > 0 {
+                    joined.push('\n');
+                }
+                joined.push_str(&row.s);
             }
-            text.push_str(&row.s);
-        }
-        let tokens = self.tokenize(&text)?;
+            joined.as_str()
+        };
+        let tokens = self.tokenize(text)?;
         let mut parents = vec![parent];
         let mut line = 0;
         let mut cursor = 0;
@@ -483,12 +491,28 @@ impl Engine {
             }
             cursor = token.end;
             let close = if token.kind == "end" { 1 } else { token.closes };
+            // Each nested pair consumes its own bytes of a shared delimiter
+            // run. Keep leftover literal markers between the two groups.
             for _ in 0..close {
                 let id = parents.pop().unwrap();
-                let span = &mut self.doc.nodes[id].span;
-                span.end_byte = pos.end_byte;
-                span.end_line = pos.end_line;
-                span.end_column = pos.end_column;
+                let node = &mut self.doc.nodes[id];
+                if token.kind == "end" {
+                    node.span.end_byte = pos.end_byte;
+                    node.span.end_column = pos.end_column;
+                } else {
+                    let width = if node.kind == "strong" {
+                        2
+                    } else if node.kind == "strikethrough" {
+                        token.end - token.begin
+                    } else {
+                        1
+                    };
+                    pos.start_byte += width;
+                    pos.start_column += width;
+                    node.span.end_byte = pos.start_byte;
+                    node.span.end_column = pos.start_column;
+                }
+                node.span.end_line = pos.end_line;
             }
             if token.kind == "end" {
                 continue;
@@ -499,10 +523,14 @@ impl Engine {
                     let mut n = Node::new("text");
                     n.literal = token.text;
                     n.span = pos;
+                    pos.start_byte += n.literal.len();
+                    pos.start_column += n.literal.len();
+                    n.span.end_byte = pos.start_byte;
+                    n.span.end_column = pos.start_column;
                     self.add(id, n)?;
                 }
                 for (width, _) in token.opens.iter().rev() {
-                    let mut n = Node::new(if byte(&text, token.begin) == 126 {
+                    let mut n = Node::new(if byte(text, token.begin) == 126 {
                         "strikethrough"
                     } else if *width == 2 {
                         "strong"
@@ -512,6 +540,8 @@ impl Engine {
                     n.span = pos;
                     let node = self.add(*parents.last().unwrap(), n)?;
                     parents.push(node);
+                    pos.start_byte += *width;
+                    pos.start_column += *width;
                 }
             } else {
                 let mut node = Node::new(if token.kind == "auto" {

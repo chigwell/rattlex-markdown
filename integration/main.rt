@@ -25,18 +25,47 @@ fn main() {
                 .take_while(|(a, b)| a == b)
                 .count();
             println!(
-                "{} @{} {:?} => {:?} expected {:?}",
-                id, pos, input, actual, expected
+                "{} [{}] @{} {:?} => {:?} expected {:?}",
+                id,
+                test.get("section").unwrap().as_str().unwrap(),
+                pos,
+                input,
+                actual,
+                expected
             );
         }
         if std::env::args().nth(2).is_some() {
-            let mut opts = Options::default();
-            opts.spool_threshold = 0;
-            let mut stream = Parser::new(opts);
-            for piece in input.as_bytes().chunks(1) {
-                stream.feed(piece).unwrap();
+            doc.validate().unwrap();
+            let bytes = input.as_bytes();
+            for threshold in [0, usize::MAX] {
+                let opts = Options {
+                    spool_threshold: threshold,
+                    ..Options::default()
+                };
+                let mut stream = Parser::new(opts);
+                for piece in bytes.chunks(1) {
+                    stream.feed(piece).unwrap();
+                }
+                assert_eq!(stream.finish().unwrap(), doc, "one-byte chunks #{}", id);
+                let mut random = Parser::new(opts);
+                let mut state = id;
+                let mut offset = 0;
+                while offset < bytes.len() {
+                    state = (state * 48271) % 2147483647;
+                    let end = bytes.len().min(offset + 1 + state % 13);
+                    random.feed(&bytes[offset..end]).unwrap();
+                    offset = end;
+                }
+                assert_eq!(random.finish().unwrap(), doc, "random chunks #{}", id);
+                if bytes.len() <= 32 {
+                    for split in 0..=bytes.len() {
+                        let mut pair = Parser::new(opts);
+                        pair.feed(&bytes[..split]).unwrap();
+                        pair.feed(&bytes[split..]).unwrap();
+                        assert_eq!(pair.finish().unwrap(), doc, "split {} #{}", split, id);
+                    }
+                }
             }
-            assert_eq!(stream.finish().unwrap(), doc);
         }
     }
     println!("{}/652", passed);

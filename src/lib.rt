@@ -18,6 +18,7 @@ pub struct Options {
     pub max_nodes: usize,
     pub max_bytes: usize,
     pub spool_threshold: usize,
+    pub max_spool_bytes: usize,
     pub gfm: bool,
     pub extensions: bool,
 }
@@ -28,6 +29,7 @@ impl Default for Options {
             max_nodes: 2_000_000,
             max_bytes: 512 * 1024 * 1024,
             spool_threshold: 8 * 1024 * 1024,
+            max_spool_bytes: 512 * 1024 * 1024,
             gfm: false,
             extensions: false,
         }
@@ -84,6 +86,9 @@ impl Parser {
             .feed(bytes)
             .map_err(|i| format!("invalid UTF-8 at byte {}", i))?;
         self.size += bytes.len();
+        if self.size > self.options.spool_threshold && self.size > self.options.max_spool_bytes {
+            return Err(String::from("spool byte limit"));
+        }
         if self.spool.is_none() && self.size > self.options.spool_threshold {
             let mut file = temporary()?;
             file.write_all(&self.memory)
@@ -115,6 +120,13 @@ impl Parser {
         if let Some(mut file) = self.spool {
             file.seek(SeekFrom::Start(0))
                 .map_err(|_| String::from("spool seek failed"))?;
+            if !self.options.gfm && !self.options.extensions {
+                if let Some(doc) = plain::spooled(&mut file, self.options.max_nodes)? {
+                    return Ok(doc);
+                }
+                file.seek(SeekFrom::Start(0))
+                    .map_err(|_| String::from("spool rewind failed"))?;
+            }
             read_lines(BufReader::new(file), &mut lines)?;
         } else {
             if !self.options.gfm && !self.options.extensions {

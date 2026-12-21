@@ -1,11 +1,22 @@
 # Markdown CLI benchmarks
 
-On a native x86-64 runner, rxmd converted the 128 KiB guide in **5 ms** and
-1 MiB of text in **8 ms**. Both outputs matched cmark byte for byte. These
-measurements include startup, reading stdin, parsing, rendering and writing
-stdout.
+## In-memory SIMD scan
 
-## Native Linux x86-64
+[Run 50826610023](https://github.com/chigwell/rattlex-markdown/actions/runs/50826610023) used an [rxmd build with the vectorized prose scanner](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50826329789) on an AMD EPYC 7763 with a single CPU quota and 4 GiB of memory. Here are the medians over five launches and peak RSS on the untimed output checks. Every rxmd byte matched cmark 0.30.2 on these workloads.
+
+| Document | rxmd ms | cmark ms | rxmd MiB/s | cmark MiB/s | rxmd KiB RSS | cmark KiB RSS | rxmd spool MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Guide 128 KiB | 7 | 5 | 17.9 | 25.0 | 5,144 | 3,668 | 0 |
+| Guide 1 MiB | 41 | 30 | 24.4 | 33.3 | 30,324 | 16,944 | 0 |
+| Text 1 MiB | 4 | 6 | 250.0 | 166.7 | 3,864 | 4,432 | 0 |
+| Text 4 MiB | 10 | 20 | 400.0 | 200.0 | 12,536 | 12,500 | 0 |
+| Text 10 MiB | 73 | 51 | 137.0 | 196.1 | 40,148 | 28,720 | 10 |
+
+Spool size is the logical file length implied by the input and settings. Filesystem allocation and physical I/O depend on the host. The optimization targets simple ASCII paragraphs on individual lines. Mixed documents still use the general parser. The 10 MiB case used the general parser in this build.
+
+See the [samples for seven CLIs](results/simd/results.txt), [package versions](results/simd/environment.txt) and [CLI archive checksum](results/simd/SHA256SUMS). Compare engines within one run. Machines, load and timing precision vary between runs.
+
+## Earlier native Linux x86-64 baseline
 
 [GitHub Actions run 50824066256](https://github.com/chigwell/rattlex-markdown/actions/runs/50824066256)
 used the [CLI artifact from run 50823650762](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50823650762)

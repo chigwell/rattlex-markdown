@@ -90,7 +90,7 @@ jobs:
           ) > /bench/results.txt
           /bench/bench report /bench/results.txt
           MEASURE
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: native-samples
           path: |

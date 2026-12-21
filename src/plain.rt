@@ -96,3 +96,75 @@ pub(super) fn paragraphs(data: &[u8], limit: usize) -> Option<Document> {
     }
     Some(doc)
 }
+
+/// The spool never has to be copied back into a single buffer. A non-literal
+/// line aborts the speculative read, and the caller rewinds for block parsing.
+pub(super) fn spooled(file: &mut File, limit: usize) -> Result<Option<Document>, String> {
+    use std::io::BufRead;
+    let mut source = BufReader::with_capacity(65536, file);
+    let mut doc = Document::new();
+    let mut rows = Vec::new();
+    let mut offset = 0;
+    let mut line = 0;
+    let mut previous = false;
+    let mut data = Vec::new();
+    let mut end = Span::synthetic();
+    loop {
+        data.clear();
+        let count = source
+            .read_until(10, &mut data)
+            .map_err(|_| String::from("spool read failed"))?;
+        if count == 0 {
+            break;
+        }
+        if data.last() == Some(&10) {
+            data.pop();
+        }
+        line += 1;
+        end = Span {
+            start_byte: offset,
+            end_byte: offset + data.len(),
+            start_line: line,
+            start_column: 1,
+            end_line: line,
+            end_column: data.len() + 1,
+        };
+        offset += count;
+        if data.is_empty() {
+            previous = false;
+            continue;
+        }
+        if previous
+            || !data[0].is_ascii_alphabetic()
+            || data.last() == Some(&32)
+            || end_of_text(&data, 0) != data.len()
+        {
+            return Ok(None);
+        }
+        if rows.len() >= (limit - 1) / 2 {
+            return Err(String::from("node limit"));
+        }
+        let mut p = Node::new("paragraph");
+        p.span = end;
+        doc.add(0, p);
+        rows.push(
+            String::from_utf8(std::mem::take(&mut data))
+                .map_err(|_| String::from("invalid spool data"))?,
+        );
+        previous = true;
+    }
+    if line == 0 {
+        return Ok(None);
+    }
+    end.start_line = 1;
+    end.start_byte = 0;
+    doc.nodes[0].span = end;
+    doc.nodes.reserve(rows.len());
+    for (index, text) in rows.into_iter().enumerate() {
+        let mut n = Node::new("text");
+        n.span = doc.nodes[index + 1].span;
+        n.literal = text;
+        doc.add(index + 1, n);
+    }
+    Ok(Some(doc))
+}

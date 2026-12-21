@@ -34,6 +34,8 @@ For a single string use `rattlex_markdown::parse(text)`. A parser accepts arbitr
 
 The default input limit is 512 MiB, with a threshold of 8 MiB for switching to a private, immediately unlinked temporary file. The parser validates incoming chunks, then resolves blocks and inline syntax at EOF. Lines, references and tree nodes still need memory proportional to the document. Adjust `max_bytes`, `spool_threshold`, `max_nodes` (2 million by default) and `max_depth` (128 by default, block recursion capped at 256). These are logical limits. They cannot guarantee a specific peak RSS.
 
+Once the threshold is crossed, `max_spool_bytes` applies to the entire input, including the prefix previously buffered in memory. It defaults to 512 MiB. Set it to zero to reject any document that would need a temporary file.
+
 - `Options.gfm` enables tables, tasks, strikethrough, URL autolinks and renderer tag filtering. This profile has focused tests and does not claim full GFM conformance.
 - `Options.extensions` adds leading YAML-style front matter as raw metadata, inline dollar math, footnotes, heading IDs and a standalone `[TOC]` marker. Math stores the expression and leaves typesetting to the client. Definitions are numbered in source order.
 - Select rendering policy separately. The exact CommonMark checks enable raw HTML and allow all URI schemes. Use the renderer's safe mode for untrusted Markdown.
@@ -52,7 +54,7 @@ echo 'd431b29d97b6f73e69d547109cf5081578fac931e72afe95639ebe766c1b2a20  spec.jso
 bazel run //:commonmark -- "$PWD/spec.json" chunks
 ```
 
-The suite checks all 652 IDs and repeats parsing one byte at a time with forced disk storage. The [specification and examples](https://spec.commonmark.org/0.31.2/) are by John MacFarlane under CC BY-SA 4.0. The fixture is downloaded separately.
+The suite checks all 652 IDs and compares complete trees after feeding one byte at a time and deterministic random chunks, both in memory and on disk. It also tries every single split for inputs up to 32 bytes. The [specification and examples](https://spec.commonmark.org/0.31.2/) are by John MacFarlane under CC BY-SA 4.0. The fixture is downloaded separately.
 
 ## Proof scope
 
@@ -62,19 +64,19 @@ The suite checks all 652 IDs and repeats parsing one byte at a time with forced 
 
 ## Native CLI performance
 
-The [Linux x86-64 comparison](https://github.com/chigwell/rattlex-markdown/actions/runs/50824066256) used an AMD EPYC 9V74 runner and a single-CPU quota. These medians include startup, reading stdin, rendering and writing stdout. The inputs are synthetic. Five samples with millisecond resolution cannot establish small differences reliably.
+For 4 MiB of plain ASCII paragraphs, rxmd took **10 ms** and cmark took **20 ms**. On the mixed 1 MiB guide, cmark finished in **30 ms** and rxmd took **41 ms**. Five fresh processes ran per input in a [Linux x86-64 comparison](https://github.com/chigwell/rattlex-markdown/actions/runs/50826610023) on one AMD EPYC 7763 CPU. Each median includes startup, stdin, parsing, rendering and stdout. The clock resolution was 1 ms.
 
-| Engine | Mixed 128 KiB | Text 1 MiB |
-| --- | ---: | ---: |
-| rxmd | 5 ms | 8 ms |
-| cmark | 4 ms | 5 ms |
-| cmark-gfm | 4 ms | 5 ms |
-| pulldown-cmark | 2 ms | 4 ms |
-| markdown-it | 213 ms | 139 ms |
-| league/commonmark | 122 ms | 53 ms |
-| Python-Markdown¹ | 140 ms | 247 ms |
+| CLI | Mixed 128 KiB | Mixed 1 MiB | Text 1 MiB | Text 4 MiB | Text 10 MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| rxmd | 7 ms | 41 ms | 4 ms | 10 ms | 73 ms |
+| cmark | 5 ms | 30 ms | 6 ms | 20 ms | 51 ms |
+| cmark-gfm | 5 ms | 35 ms | 6 ms | 20 ms | 50 ms |
+| pulldown-cmark | 3 ms | 15 ms | 5 ms | 13 ms | 29 ms |
+| markdown-it | 303 ms | — | 186 ms | — | — |
+| league/commonmark | 167 ms | — | 78 ms | — | — |
+| Python-Markdown¹ | 201 ms | — | 313 ms | — | — |
 
-¹ Python-Markdown omitted the final newline. The other outputs matched cmark on both inputs. The [tested CLI](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50823650762) predates the extended GFM tests. A separate stress run under emulation matched cmark on 200 MiB of text with 635,044 KiB peak RSS. See [raw measurements, warm runs and reproduction instructions](benchmarks/).
+¹ Python-Markdown omitted the final newline. The other measured outputs matched cmark. Dashes indicate unmeasured combinations. The [tested CLI](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50826329789) optimized in-memory prose. The 10 MiB case crossed its 8 MiB spill threshold. A separate stress run under emulation matched cmark on 200 MiB of prose using 635,044 KiB peak RSS. See [raw samples, versions, memory, throughput and reproduction instructions](benchmarks/).
 
 ## Extension coverage
 
