@@ -60,23 +60,22 @@ The suite checks all 652 IDs and repeats parsing one byte at a time with forced 
 
 [MIT](LICENSE)
 
-## Benchmark snapshot
+## Native CLI performance
 
-These five-process medians include startup, stdin and stdout in a shared
-Linux amd64 container under ARM emulation. The measurements use a development
-build with 8 MiB of generic table space. Lower is faster.
+The [Linux x86-64 comparison](https://github.com/chigwell/rattlex-markdown/actions/runs/50824066256) used an AMD EPYC 9V74 runner and a single-CPU quota. These medians include startup, reading stdin, rendering and writing stdout. The inputs are synthetic. Five samples with millisecond resolution cannot establish small differences reliably.
 
 | Engine | Mixed 128 KiB | Text 1 MiB |
 | --- | ---: | ---: |
-| rxmd | 106 ms | 248 ms |
-| cmark | 57 ms | 52 ms |
-| cmark-gfm | 53 ms | 94 ms |
-| pulldown-cmark | 47 ms | 116 ms |
-| markdown-it | 1,187 ms | 1,640 ms |
-| league/commonmark | 401 ms | 438 ms |
-| Python-Markdown¹ | 594 ms | 1,202 ms |
+| rxmd | 5 ms | 8 ms |
+| cmark | 4 ms | 5 ms |
+| cmark-gfm | 4 ms | 5 ms |
+| pulldown-cmark | 2 ms | 4 ms |
+| markdown-it | 213 ms | 139 ms |
+| league/commonmark | 122 ms | 53 ms |
+| Python-Markdown¹ | 140 ms | 247 ms |
 
-¹ Python-Markdown omitted the final newline. The other outputs matched
-cmark exactly on both inputs. The largest plain-text trial matched cmark
-at 200 MiB with 635,044 KiB peak RSS. These are preliminary CLI results.
-See [the methodology, raw data and reproduction commands](benchmarks/).
+¹ Python-Markdown omitted the final newline. The other outputs matched cmark on both inputs. The [tested CLI](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50823650762) predates the extended GFM tests. A separate stress run under emulation matched cmark on 200 MiB of text with 635,044 KiB peak RSS. See [raw measurements, warm runs and reproduction instructions](benchmarks/).
+
+## Extension coverage
+
+The [extension runner](integration/gfm.rt) checks 24 HTML outputs and one crash-only case from [cmark-gfm's extension suite](https://github.com/github/cmark-gfm/blob/7fe8904ee31fa24b772ae565c4908b1394850de6/test/extensions.txt) by Yuki Izumi (CC BY-SA 4.0). It covers tables, strikethrough, autolinks, tag filtering and task lists. The separate footnote and interoperability sections use a different extension profile and are outside this count.

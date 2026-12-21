@@ -1,17 +1,48 @@
 # Markdown CLI benchmarks
 
-These are early process-level measurements on a **shared arm64 computer running
-linux/amd64 containers under emulation**. The host also ran compiler checks.
-A native Linux run on dedicated hardware is still needed. This test includes
-process startup, reading stdin, parsing, rendering and writing stdout.
+On a native x86-64 runner, rxmd converted the 128 KiB guide in **5 ms** and
+1 MiB of text in **8 ms**. Both outputs matched cmark byte for byte. These
+measurements include startup, reading stdin, parsing, rendering and writing
+stdout.
 
-## Results
+## Native Linux x86-64
+
+[GitHub Actions run 50824066256](https://github.com/chigwell/rattlex-markdown/actions/runs/50824066256)
+used the [CLI artifact from run 50823650762](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50823650762)
+on an AMD EPYC 9V74 virtual machine. The comparison container had a one-CPU
+quota and a 4 GiB memory limit.
 
 The 128 KiB guide contains headings, links, emphasis, code and multilingual text.
 The 1 MiB document has 1,024 plain paragraphs. Each case repeats a deterministic
 1 KiB block. The comparison uses five separate processes per engine and input,
 after one untimed output check. Times are medians. RSS is the peak from the
 output check, measured by GNU time in KiB.
+
+| CLI | Guide, ms | Guide, KiB RSS | Text, ms | Text, KiB RSS | Output vs cmark |
+| --- | ---: | ---: | ---: | ---: | --- |
+| rxmd | 5 | 5,128 | 8 | 6,280 | Exact |
+| cmark | 4 | 3,704 | 5 | 4,512 | Exact |
+| cmark-gfm | 4 | 5,124 | 5 | 4,756 | Exact |
+| pulldown-cmark | 2 | 3,472 | 4 | 5,380 | Exact |
+| markdown-it | 213 | 70,792 | 139 | 62,580 | Exact |
+| league/commonmark | 122 | 26,140 | 53 | 27,536 | Exact |
+| Python-Markdown | 140 | 23,180 | 247 | 24,780 | Missing final LF |
+
+The [raw samples](results/native/results.txt) record elapsed seconds to the
+nearest millisecond. A difference of 1 ms is at the resolution of this test.
+See [processor and packages](results/native/environment.txt) and the
+[archive checksum](results/native/SHA256SUMS). To rerun while the artifact is
+available, use the following command. Later runs may need a fresh CLI build ID.
+
+```sh
+gh workflow run benchmark.yml -R chigwell/rattlex-markdown --ref main -f run=50823650762
+```
+
+## Emulated Linux x86-64
+
+The same inputs were measured on a shared arm64 computer running Linux
+amd64 containers under emulation, with one CPU and 1 GiB of memory.
+The host also ran compiler checks. Keep this series separate from the native run.
 
 | CLI | Guide, ms | Guide, KiB RSS | Text, ms | Text, KiB RSS | Output vs cmark |
 | --- | ---: | ---: | ---: | ---: | --- |
@@ -144,3 +175,92 @@ stopped before 400 MiB because another doubling at the observed memory
 growth could exceed the 1 GiB container limit. This is the largest size
 tested for this workload. A document with many more AST nodes may hit
 a resource limit earlier.
+
+## In-process Rattlex measurements
+
+[The warm benchmark](warm.rt) keeps the input in memory and constructs a new
+tree and output string for each pass. It checks the complete output against
+cmark on three warm-up iterations and once after measurement. It times 31
+conversions including destruction of the tree and output. File I/O, CLI startup
+and byte comparisons are outside the timed region.
+
+| Input | Median | p95 |
+| --- | ---: | ---: |
+| 128 KiB guide | 7.561 ms | 30.721 ms |
+| 1 MiB text | 8.725 ms | 20.467 ms |
+
+These [raw samples](results/warm.txt) were collected on the **emulated** host.
+The p95 is the 30th smallest of 31 measurements. Do not compare the in-process
+figures against the CLI table. To repeat from the integration directory, use
+the helper built above and a local cmark installation.
+
+```sh
+cd ../integration
+bazel build //:warm
+../target/bench/bench make guide 128 ../target/bench/guide.md
+../target/bench/bench make text 1024 ../target/bench/text.md
+for input in ../target/bench/guide.md ../target/bench/text.md; do
+    cmark --unsafe < "$input" > ../target/bench/reference.html
+    ./bazel-bin/warm "$input" ../target/bench/reference.html
+done
+```
+
+## Limits of upstream benchmark runners
+
+The [goldmark benchmark](https://github.com/yuin/goldmark/blob/f882e9566eae7e6a4919d028eefe8a1c676d626f/_benchmark/cmark/goldmark_benchmark.go)
+accepts an input file, parses it repeatedly and reports average time. Its
+HTML buffer stays private, so the test cannot check the output bytes.
+The [commonmark-java JMH suite](https://github.com/commonmark/commonmark-java/blob/5f0760f6c85f8c5e80245d66069cdb4bed5df7ce/commonmark/src/test/java/org/commonmark/test/SpecBenchmark.java)
+uses bundled specification examples and reports the length of rendered text.
+Neither program supplies a comparable CLI or a verifiable in-process result
+for the two documents above. We omitted those engines from the rankings.
+
+## C++ file conversion
+
+We built the unmodified [md4qt 4.0.0 converter](https://github.com/KDE/md4qt/blob/f4beb3f882cd80ec20091cabe8aef3607bcded42/md2html/main.cpp)
+with GCC 12.2 and Qt 6.4.2 and ran it on the same emulated host.
+The converter requires input and output paths. It emits a full HTML document
+with an article wrapper and file-path anchors. The rxmd fragments matched
+cmark, while md4qt produced different bytes on both inputs. We excluded these
+runs from the CLI speed table.
+
+| Input | cmark and rxmd bytes | md4qt bytes |
+| --- | ---: | ---: |
+| Guide, 128 KiB | 169,344 | 179,331 |
+| Text, 1 MiB | 1,054,720 | 1,055,874 |
+
+The [diagnostic log](results/md4qt.txt) shows both comparison statuses, byte
+counts and the first 144 bytes of the md4qt output. Its last ten numbers per
+input alternate rxmd and md4qt file-to-file elapsed seconds under load.
+These numbers cannot support a like-for-like comparison.
+
+```sh
+docker build --platform linux/amd64 -f Dockerfile.md4qt -t rxmd-bench:md4qt .
+docker run --rm -it --network none --platform linux/amd64 --cpus 1 --memory 1g \
+  -v "$PWD/../target/bench:/bench" rxmd-bench:md4qt bash
+```
+
+Inside the comparison container, run the following commands.
+
+```bash
+set -eu
+cd /tmp
+export TIMEFORMAT=%3R
+/bench/bench make guide 128 guide.md
+/bench/bench make text 1024 text.md
+for input in guide.md text.md; do
+    cmark --unsafe < "$input" > ref.html
+    /bench/rxmd-8m --unsafe -o rxmd.html "$input"
+    md2html -m "$input" -o qt.html
+    echo "$input"
+    /bench/bench classify ref.html rxmd.html
+    /bench/bench classify ref.html qt.html
+    wc -c ref.html rxmd.html qt.html
+    head -c 144 qt.html
+    echo
+    for pass in 1 2 3 4 5; do
+        { time /bench/rxmd-8m --unsafe -o rxmd.html "$input"; } 2>&1
+        { time md2html -m "$input" -o qt.html; } 2>&1
+    done
+done
+```

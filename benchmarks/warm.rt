@@ -1,0 +1,31 @@
+#![dialect(Rust)]
+// Measure parse and HTML render in one process. Include AST and output destruction.
+use std::{env, fs};
+use std::time::Instant;
+
+fn convert(input: &str) -> String {
+    let tree = rattlex_markdown::parse(input).unwrap();
+    rattlex_markdown_html::render(&tree, false)
+}
+
+fn main() {
+    let args: Vec<String> = env::args().collect();
+    let input = fs::read_to_string(&args[1]).unwrap();
+    let expected = fs::read_to_string(&args[2]).unwrap();
+    for _ in 0..3 {
+        assert!(convert(&input) == expected);
+    }
+    let mut elapsed = Vec::new();
+    for _ in 0..31 {
+        let start = Instant::now();
+        let actual = convert(&input);
+        let size = actual.len();
+        drop(actual);
+        elapsed.push(start.elapsed().as_micros());
+        assert_eq!(size, expected.len());
+    }
+    assert!(convert(&input) == expected);
+    println!("input_bytes={} samples_us={:?}", input.len(), elapsed);
+    elapsed.sort_unstable();
+    println!("median_us={} p95_us={}", elapsed[15], elapsed[29]);
+}

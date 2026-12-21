@@ -1,0 +1,14 @@
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        cmark time g++ ca-certificates curl libqt6core6 \
+    && apt-get download qt6-base-dev \
+    && dpkg-deb --extract qt6-base-dev*.deb /tmp/qt \
+    && apt-get clean
+WORKDIR /src
+RUN curl -fsSL --retry 2 https://codeload.github.com/KDE/md4qt/tar.gz/f4beb3f882cd80ec20091cabe8aef3607bcded42 -o md4qt.tar.gz \
+    && echo 'edb40ddf88fb287b6979046f596e72b46a83caf64c073748af67910cebc16dc1  md4qt.tar.gz' | sha256sum -c - \
+    && tar -xzf md4qt.tar.gz --strip-components=1
+RUN includes=/tmp/qt/usr/include/x86_64-linux-gnu/qt6 \
+    && g++ -O3 -DNDEBUG -fPIC -std=c++17 -I. -I"$includes" -I"$includes/QtCore" \
+        md2html/main.cpp -l:libQt6Core.so.6 -o /usr/local/bin/md2html
+WORKDIR /bench

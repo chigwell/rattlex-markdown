@@ -1,0 +1,14 @@
+guide 128 rxmd exact 5128 0.005 0.005 0.005 0.005 0.005
+guide 128 cmark exact 3704 0.004 0.004 0.004 0.004 0.004
+guide 128 cmark-gfm exact 5124 0.004 0.004 0.004 0.004 0.004
+guide 128 pulldown-cmark exact 3472 0.003 0.002 0.002 0.002 0.003
+guide 128 Python-Markdown missing-LF 23180 0.141 0.140 0.139 0.140 0.139
+guide 128 markdown-it exact 70792 0.193 0.196 0.213 0.218 0.226
+guide 128 league-commonmark exact 26140 0.147 0.128 0.122 0.116 0.106
+text 1024 rxmd exact 6280 0.008 0.014 0.008 0.008 0.008
+text 1024 cmark exact 4512 0.005 0.005 0.005 0.005 0.005
+text 1024 cmark-gfm exact 4756 0.005 0.005 0.005 0.005 0.005
+text 1024 pulldown-cmark exact 5380 0.004 0.004 0.004 0.004 0.004
+text 1024 Python-Markdown missing-LF 24780 0.245 0.244 0.251 0.247 0.252
+text 1024 markdown-it exact 62580 0.142 0.146 0.138 0.137 0.139
+text 1024 league-commonmark exact 27536 0.053 0.052 0.066 0.059 0.052

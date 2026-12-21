@@ -4,6 +4,7 @@ mod blocks;
 mod extensions;
 mod inline;
 mod kernel;
+mod plain;
 mod syntax;
 use rattlex_markdown_ast::{Document, Node, Span};
 use std::collections::HashMap;
@@ -76,7 +77,7 @@ impl Parser {
             return Err(String::from("parser already failed"));
         }
         self.failed = true;
-        if !kernel::admission(self.size,bytes.len(),self.options.max_bytes) {
+        if !kernel::admission(self.size, bytes.len(), self.options.max_bytes) {
             return Err(String::from("input byte limit"));
         }
         self.validator
@@ -116,6 +117,11 @@ impl Parser {
                 .map_err(|_| String::from("spool seek failed"))?;
             read_lines(BufReader::new(file), &mut lines)?;
         } else {
+            if !self.options.gfm && !self.options.extensions {
+                if let Some(doc) = plain::paragraphs(&self.memory, self.options.max_nodes) {
+                    return Ok(doc);
+                }
+            }
             read_lines(self.memory.as_slice(), &mut lines)?;
             drop(self.memory);
         }
@@ -139,13 +145,19 @@ impl Parser {
         let jobs = std::mem::take(&mut engine.todo);
         for (parent, body) in jobs {
             // A single literal line needs no delimiter stack or label lookup.
-            if body.len()==1 && !self.options.gfm && !self.options.extensions &&
-                !body[0].s.bytes().any(|c|matches!(c,92|38|96|42|95|91|60)) {
+            if body.len() == 1
+                && !self.options.gfm
+                && !self.options.extensions
+                && !body[0]
+                    .s
+                    .bytes()
+                    .any(|c| matches!(c, 92 | 38 | 96 | 42 | 95 | 91 | 60))
+            {
                 if !body[0].s.is_empty() {
-                    let mut n=Node::new("text");
-                    n.span=range(&body);
-                    n.literal=body.into_iter().next().unwrap().s;
-                    engine.add(parent,n)?;
+                    let mut n = Node::new("text");
+                    n.span = range(&body);
+                    n.literal = body.into_iter().next().unwrap().s;
+                    engine.add(parent, n)?;
                 }
             } else {
                 engine.inlines(parent, &body)?;

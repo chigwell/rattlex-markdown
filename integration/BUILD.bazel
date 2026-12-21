@@ -12,3 +12,30 @@ rattlex_binary(
         "@rattle_json//:rattle_json",
     ],
 )
+
+rattlex_binary(
+    name = "gfm",
+    root = "gfm.rt",
+    srcs = ["gfm.rt"],
+    proved = False,
+    deps = [
+        "@rattlex//library/std",
+        "@rattlex_markdown//:rattlex_markdown",
+        "@rattlex_markdown_html//:rattlex_markdown_html",
+    ],
+)
+
+rattlex_binary(
+    name = "warm",
+    root = "warm.rt",
+    srcs = ["warm.rt"],
+    proved = False,
+    o3 = True,
+    whole_program = True,
+    table_space = 8388608,
+    deps = [
+        "@rattlex//library/std",
+        "@rattlex_markdown//:rattlex_markdown",
+        "@rattlex_markdown_html//:rattlex_markdown_html",
+    ],
+)

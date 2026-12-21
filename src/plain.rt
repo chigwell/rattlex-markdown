@@ -1,0 +1,98 @@
+//! Fast path for unambiguous prose. Retain the general parser's arena order:
+//! all blocks precede inline nodes. A possible construct always falls back.
+use super::*;
+use core::simd::prelude::*;
+
+#[inline]
+fn specials(v: u8x32) -> u64 {
+    let hit = v.simd_lt(u8x32::splat(32))
+        | v.simd_gt(u8x32::splat(126))
+        | v.simd_eq(u8x32::splat(b'&'))
+        | v.simd_eq(u8x32::splat(b'*'))
+        | v.simd_eq(u8x32::splat(b'<'))
+        | v.simd_eq(u8x32::splat(b'['))
+        | v.simd_eq(u8x32::splat(b'\\'))
+        | v.simd_eq(u8x32::splat(b'_'))
+        | v.simd_eq(u8x32::splat(b'`'));
+    hit.to_bitmask()
+}
+
+fn end_of_text(bytes: &[u8], mut i: usize) -> usize {
+    while bytes.len() - i >= 32 {
+        let hits = specials(u8x32::from_slice(&bytes[i..]));
+        if hits != 0 {
+            return i + hits.trailing_zeros() as usize;
+        }
+        i += 32;
+    }
+    while i < bytes.len() {
+        match bytes[i] {
+            0..=31 | 127..=255 | 38 | 42 | 60 | 91 | 92 | 95 | 96 => break,
+            _ => i += 1,
+        }
+    }
+    i
+}
+
+pub(super) fn paragraphs(data: &[u8], limit: usize) -> Option<Document> {
+    if data.is_empty() {
+        return None;
+    }
+    let mut rows = Vec::new();
+    let mut i = 0;
+    let mut line = 1;
+    let mut last = Span::synthetic();
+    while i < data.len() {
+        let start = i;
+        if data[i] != 10 {
+            if !data[i].is_ascii_alphabetic() {
+                return None;
+            }
+            i = end_of_text(data, i);
+            if i < data.len() && data[i] != 10 {
+                return None;
+            }
+            if data[i - 1] == 32 {
+                return None;
+            }
+            if i + 1 < data.len() && data[i + 1] != 10 {
+                return None;
+            }
+        }
+        last = Span {
+            start_byte: start,
+            end_byte: i,
+            start_line: line,
+            start_column: 1,
+            end_line: line,
+            end_column: i - start + 1,
+        };
+        if start < i {
+            if rows.len() >= (limit - 1) / 2 {
+                return None;
+            }
+            rows.push(last);
+        }
+        i += 1;
+        line += 1;
+    }
+    let mut doc = Document::new();
+    doc.nodes.reserve(rows.len() * 2);
+    last.start_line = 1;
+    last.start_byte = 0;
+    doc.nodes[0].span = last;
+    for &span in &rows {
+        let mut p = Node::new("paragraph");
+        p.span = span;
+        doc.add(0, p);
+    }
+    for (idx, span) in rows.into_iter().enumerate() {
+        let mut n = Node::new("text");
+        n.span = span;
+        n.literal = std::str::from_utf8(&data[span.start_byte..span.end_byte])
+            .ok()?
+            .to_string();
+        doc.add(idx + 1, n);
+    }
+    Some(doc)
+}

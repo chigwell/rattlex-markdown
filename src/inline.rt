@@ -36,10 +36,13 @@ fn flanking(s: &str, begin: usize, end: usize) -> (bool, bool) {
     let right = s[end..].chars().next().unwrap_or(' ');
     let (lw, rw) = (is_whitespace(left), is_whitespace(right));
     let (lp, rp) = (is_punctuation(left), is_punctuation(right));
-    let a = kernel::left_flanking(lw,lp,rw,rp);
-    let b = kernel::left_flanking(rw,rp,lw,lp);
-    let underscore=byte(s,begin)==95;
-    (kernel::emphasis_opener(a,b,lp,underscore),kernel::emphasis_opener(b,a,rp,underscore))
+    let a = kernel::left_flanking(lw, lp, rw, rp);
+    let b = kernel::left_flanking(rw, rp, lw, lp);
+    let underscore = byte(s, begin) == 95;
+    (
+        kernel::emphasis_opener(a, b, lp, underscore),
+        kernel::emphasis_opener(b, a, rp, underscore),
+    )
 }
 
 // Resolve delimiter runs after links. A matched pair closes off intervening
@@ -144,25 +147,96 @@ fn tick_end(s: &str, start: usize, n: usize) -> Option<usize> {
     }
     None
 }
-fn plain_link(s: &str) -> Option<(usize, String)> {
-    let lower = s.get(..8).unwrap_or("").to_ascii_lowercase();
-    let www = s.starts_with("www.");
-    if !www
-        && !lower.starts_with("http://")
-        && !lower.starts_with("https://")
-        && !lower.starts_with("ftp://")
+fn email(s: &str) -> Option<(usize, String)> {
+    let offset = if s.starts_with("mailto:") {
+        7
+    } else if s.starts_with("xmpp:") {
+        5
+    } else {
+        0
+    };
+    let mut i = offset;
+    while byte(s, i).is_ascii_alphanumeric() || matches!(byte(s, i), 46 | 45 | 95 | 43) {
+        i += 1;
+    }
+    if i == offset || byte(s, i) != 64 {
+        return None;
+    }
+    let domain = i + 1;
+    i = domain;
+    while byte(s, i).is_ascii_alphanumeric() || matches!(byte(s, i), 46 | 45 | 95) {
+        i += 1;
+    }
+    while i > domain && byte(s, i - 1) == 46 {
+        i -= 1;
+    }
+    let host = &s[domain..i];
+    if !host.contains('.')
+        || host
+            .split('.')
+            .any(|part| part.is_empty() || part.ends_with('-') || part.ends_with('_'))
     {
         return None;
     }
+    if offset == 5 && byte(s, i) == 47 {
+        while byte(s, i).is_ascii_alphanumeric() || matches!(byte(s, i), 47 | 45 | 95 | 43) {
+            i += 1;
+        }
+    }
+    Some((
+        i,
+        if offset == 0 {
+            format!("mailto:{}", &s[..i])
+        } else {
+            s[..i].to_string()
+        },
+    ))
+}
+fn plain_link(s: &str) -> Option<(usize, String)> {
+    let www = s.starts_with("www.");
+    let prefix = if www {
+        4
+    } else if s
+        .get(..7)
+        .map(|v| v.eq_ignore_ascii_case("http://"))
+        .unwrap_or(false)
+    {
+        7
+    } else if s
+        .get(..8)
+        .map(|v| v.eq_ignore_ascii_case("https://"))
+        .unwrap_or(false)
+    {
+        8
+    } else if s
+        .get(..6)
+        .map(|v| v.eq_ignore_ascii_case("ftp://"))
+        .unwrap_or(false)
+    {
+        6
+    } else {
+        return email(s);
+    };
     let mut t = s.split(|c: char| c.is_whitespace() || c == '<').next()?;
-    t = t.trim_end_matches(['.', ',', ':', ';', '!', '?', '*', '_', '~']);
+    t = t.trim_end_matches(['.', ',', ':', ';', '!', '?', '*', '_', '~', '\'', '"']);
     let mut right = t.matches(')').count();
     let left = t.matches('(').count();
     while t.ends_with(')') && right > left {
         t = &t[..t.len() - 1];
         right -= 1;
     }
-    if !t.contains('.') || t.len() <= 4 {
+    t = t.trim_end_matches(['.', ',', ':', ';', '!', '?']);
+    if t.len() <= prefix {
+        return None;
+    }
+    let host = t[prefix..].split(['/', ':', '?', '#']).next()?;
+    if host.is_empty()
+        || host
+            .split('.')
+            .rev()
+            .take(2)
+            .any(|label| label.is_empty() || label.contains('_'))
+    {
         return None;
     }
     Some((
@@ -335,7 +409,9 @@ impl Engine {
                 _ => {
                     if self.options.gfm
                         && brackets.is_empty()
-                        && (start == 0 || white(byte(s, start - 1)) || byte(s, start - 1) == 40)
+                        && (start == 0
+                            || white(byte(s, start - 1))
+                            || matches!(byte(s, start - 1), 40 | 34 | 39 | 58 | 47 | 42))
                     {
                         if let Some((n, url)) = plain_link(&s[start..]) {
                             i = start + n;
@@ -346,6 +422,7 @@ impl Engine {
                         }
                     }
                     while i < s.len()
+                        && !(self.options.gfm && matches!(byte(s, i - 1), 40 | 34 | 39 | 58 | 47))
                         && !matches!(
                             byte(s, i),
                             10 | 32 | 92 | 38 | 96 | 42 | 95 | 126 | 91 | 33 | 93 | 60 | 36

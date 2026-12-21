@@ -43,5 +43,8 @@ jobs:
           curl -fsSL --retry 3 https://spec.commonmark.org/0.31.2/spec.json -o ../target/spec.json
           echo "d431b29d97b6f73e69d547109cf5081578fac931e72afe95639ebe766c1b2a20  ../target/spec.json" | sha256sum -c -
           bazel run --jobs=3 --lockfile_mode=error //:commonmark -- "$PWD/../target/spec.json" chunks
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/github/cmark-gfm/7fe8904ee31fa24b772ae565c4908b1394850de6/test/extensions.txt -o ../target/extensions.txt
+          echo "a2a45e98be9fca95f564f927265a0f63beea6cae5369d1cf4bde44caa51b2a3a  ../target/extensions.txt" | sha256sum -c -
+          bazel run --jobs=3 --lockfile_mode=error //:gfm -- "$PWD/../target/extensions.txt"
       - name: Verify parser decisions
         run: bazel build --jobs=2 --lockfile_mode=error //verify:all

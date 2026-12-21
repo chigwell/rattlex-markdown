@@ -1,0 +1,45 @@
+guide.md
+exact
+different
+169344 ref.html
+169344 rxmd.html
+179331 qt.html
+518019 total
+<!DOCTYPE html>
+<html><head></head><body>
+<article class="markdown-body">
+<div id="/tmp/guide.md"></div>
+
+<h2 id="working-with-text//tmp/guide.m
+0.562
+0.463
+0.806
+1.114
+0.307
+1.602
+1.610
+1.189
+2.638
+0.836
+text.md
+exact
+different
+1054720 ref.html
+1054720 rxmd.html
+1055874 qt.html
+3165314 total
+<!DOCTYPE html>
+<html><head></head><body>
+<article class="markdown-body">
+<div id="/tmp/text.md"></div>
+<p> Plain text for a large input documen
+0.932
+4.513
+0.860
+0.756
+1.037
+0.739
+0.406
+0.473
+1.385
+1.017

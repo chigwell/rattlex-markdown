@@ -375,6 +375,13 @@ impl Engine {
             }
             let mut level = 0;
             while i < ls.len() {
+                if self.options.gfm
+                    && i + 1 < ls.len()
+                    && ls[i].s.contains('|')
+                    && table_header(&ls[i], &ls[i + 1]).is_some()
+                {
+                    break;
+                }
                 level = setext(&ls[i]);
                 if level != 0 || interrupts(&ls[i]) {
                     break;
@@ -514,16 +521,9 @@ impl Engine {
         Ok(i)
     }
     fn table(&mut self, parent: usize, ls: &[Line], start: usize) -> Result<Option<usize>, String> {
-        let align = cells(&ls[start + 1]);
-        if align.is_empty() || align.len() != cells(&ls[start]).len() {
+        let Some(align) = table_header(&ls[start], &ls[start + 1]) else {
             return Ok(None);
-        }
-        for cell in &align {
-            let s = cell.s.trim_matches(':');
-            if s.is_empty() || !s.bytes().all(|b| b == 45) {
-                return Ok(None);
-            }
-        }
+        };
         let mut end = start + 2;
         while end < ls.len() && !interrupts(&ls[end]) {
             end += 1;
@@ -562,6 +562,19 @@ impl Engine {
         }
         Ok(Some(end))
     }
+}
+fn table_header(row: &Line, delimiter: &Line) -> Option<Vec<Line>> {
+    let align = cells(delimiter);
+    if align.is_empty() || align.len() != cells(row).len() {
+        return None;
+    }
+    for cell in &align {
+        let s = cell.s.trim_matches(':');
+        if s.is_empty() || !s.bytes().all(|b| b == 45) {
+            return None;
+        }
+    }
+    Some(align)
 }
 fn cells(row: &Line) -> Vec<Line> {
     let mut out = Vec::new();

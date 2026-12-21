@@ -8,7 +8,27 @@ fn read(bytes: &[u8], opts: Options) -> Result<Document, String> {
     p.finish()
 }
 
+// Force the scalar storage path and compare the complete arena, including
+// byte ranges and node order, for vector boundaries and late fallback.
+fn compare_prose_paths() {
+    let mut scalar = Options::default();
+    scalar.spool_threshold = 0;
+    for length in [1, 30, 31, 32, 33, 62, 63, 64, 65, 1024] {
+        let prefix = "x".repeat(length);
+        for tail in [
+            "", " ", "\n", "é", "\t", "*a*", "_x_", "[a](b)", "&amp;", "`x`", "\\*", "<br>", "\0",
+        ] {
+            let input = format!("\n{}\n\n{}{} end\n\n", prefix, prefix, tail);
+            assert_eq!(
+                parse(&input).unwrap(),
+                read(input.as_bytes(), scalar).unwrap()
+            );
+        }
+    }
+}
+
 fn main() {
+    compare_prose_paths();
     let s = "# β\tё\r\n\r\n[foo]\n\n[foo]: url\n";
     let tree = parse(s).unwrap();
     assert_eq!(tree.nodes[1].span.end_byte, 7);

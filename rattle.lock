@@ -27,12 +27,12 @@
       "version": "0.2.0"
     },
     "rattlex_html_entities": {
-      "commit": "49fb0519f55ed341689dda6cf7649d3b36c7b1fc",
+      "commit": "8efbb7363a689242e8b32af547f2e8de555b73a9",
       "dependencies": [],
       "module_sha256": "149bdf2a1d2281ce2e2acac17882a40f5af5a443347362a3aa3fa6183787d2b4",
       "requested_by": {
         "rattlex_markdown": {
-          "commit": "49fb0519f55ed341689dda6cf7649d3b36c7b1fc"
+          "commit": "8efbb7363a689242e8b32af547f2e8de555b73a9"
         }
       },
       "requires": {},
@@ -66,12 +66,12 @@
       "version": "0.1.0"
     },
     "rattlex_unicode": {
-      "commit": "ca69afc62f8d3ebb5da8a655b2da04d5b9d03ca6",
+      "commit": "f1ebcc3a4830e9e27be552cb62b4fa5808174fce",
       "dependencies": [],
       "module_sha256": "356df87025fdf8c427c393e41a6cc05eb48e6182009127cd59296cf1dbf3126c",
       "requested_by": {
         "rattlex_markdown": {
-          "commit": "ca69afc62f8d3ebb5da8a655b2da04d5b9d03ca6"
+          "commit": "f1ebcc3a4830e9e27be552cb62b4fa5808174fce"
         }
       },
       "requires": {},
