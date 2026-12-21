@@ -12,7 +12,8 @@ struct Token {
     title: String,
     can_open: bool,
     can_close: bool,
-    opens: Vec<(usize, usize)>,
+    remaining: usize,
+    opens: Vec<usize>,
     closes: usize,
 }
 impl Token {
@@ -26,6 +27,7 @@ impl Token {
             title: String::new(),
             can_open: false,
             can_close: false,
+            remaining: end - begin,
             opens: Vec::new(),
             closes: 0,
         }
@@ -47,7 +49,7 @@ fn flanking(s: &str, begin: usize, end: usize) -> (bool, bool) {
 
 // Resolve delimiter runs after links. A matched pair closes off intervening
 // openers. Bracket scopes prevent emphasis crossing link boundaries.
-fn emphasis(tokens: &mut [Token]) {
+fn emphasis(source: &str, tokens: &mut [Token]) {
     let mut stack: Vec<usize> = Vec::new();
     let mut boundaries = vec![0];
     for i in 0..tokens.len() {
@@ -63,13 +65,13 @@ fn emphasis(tokens: &mut [Token]) {
             "delimiter" => {}
             _ => continue,
         }
-        let mark = byte(&tokens[i].text, 0);
+        let mark = byte(source, tokens[i].begin);
         let right = tokens[i].end - tokens[i].begin;
-        while tokens[i].can_close && !tokens[i].text.is_empty() {
+        while tokens[i].can_close && tokens[i].remaining != 0 {
             let mut found = None;
             for k in (*boundaries.last().unwrap()..stack.len()).rev() {
                 let prev = &tokens[stack[k]];
-                if byte(&prev.text, 0) != mark {
+                if byte(source, prev.begin) != mark {
                     continue;
                 }
                 let left = prev.end - prev.begin;
@@ -90,20 +92,18 @@ fn emphasis(tokens: &mut [Token]) {
                 break;
             };
             let j = stack[k];
-            let width = if tokens[j].text.len() >= 2 && tokens[i].text.len() >= 2 {
+            let width = if tokens[j].remaining >= 2 && tokens[i].remaining >= 2 {
                 2
             } else {
                 1
             };
-            let a = tokens[j].text.len() - width;
-            let b = tokens[i].text.len() - width;
-            tokens[j].text.truncate(a);
-            tokens[i].text.truncate(b);
-            tokens[j].opens.push((width, i));
+            tokens[j].remaining -= width;
+            tokens[i].remaining -= width;
+            tokens[j].opens.push(width);
             tokens[i].closes += 1;
-            stack.truncate(if a == 0 { k } else { k + 1 });
+            stack.truncate(if tokens[j].remaining == 0 { k } else { k + 1 });
         }
-        if tokens[i].can_open && !tokens[i].text.is_empty() {
+        if tokens[i].can_open && tokens[i].remaining != 0 {
             stack.push(i);
         }
     }
@@ -277,7 +277,7 @@ impl Engine {
             }
             let t = match c {
                 10 => Token::new("softbreak", start, i, ""),
-                32 => {
+                32 if split_spaces || !brackets.is_empty() => {
                     i = run(s, start, 32);
                     if byte(s, i) == 10 {
                         i += 1;
@@ -324,14 +324,20 @@ impl Engine {
                         tick_end(s, i, width)
                     };
                     if let Some(stop) = end {
-                        let body = s[i..stop].replace('\n', " ");
+                        let normalized;
+                        let body = if split_spaces && s[i..stop].contains('\n') {
+                            normalized = s[i..stop].replace('\n', " ");
+                            normalized.as_str()
+                        } else {
+                            &s[i..stop]
+                        };
                         let text = if body.starts_with(' ')
                             && body.ends_with(' ')
                             && body.bytes().any(|b| b != 32)
                         {
                             &body[1..body.len() - 1]
                         } else {
-                            body.as_str()
+                            body
                         };
                         i = stop + width;
                         Token::new("code", start, i, text)
@@ -342,7 +348,9 @@ impl Engine {
                 }
                 42 | 95 | 126 if c != 126 || self.options.gfm => {
                     i = run(s, start, c);
-                    let mut tok = Token::new("delimiter", start, i, &s[start..i]);
+                    // All markers in a run are the same ASCII byte. Materialize
+                    // only markers left as literal text after matching.
+                    let mut tok = Token::new("delimiter", start, i, "");
                     if c != 126 || i - start <= 2 {
                         let (a, b) = flanking(s, start, i);
                         tok.can_open = a;
@@ -447,7 +455,7 @@ impl Engine {
                 result.push(t);
             }
         }
-        emphasis(&mut result);
+        emphasis(s, &mut result);
         Ok(result)
     }
     pub(super) fn inlines(&mut self, parent: usize, body: &[Line]) -> Result<(), String> {
@@ -467,9 +475,15 @@ impl Engine {
         let mut parents = vec![parent];
         let mut line = 0;
         let mut cursor = 0;
-        let mut pos = range(&body[..1]);
-        pos.end_byte = pos.start_byte;
-        pos.end_column = pos.start_column;
+        let first = &body[0];
+        let mut pos = Span {
+            start_byte: first.offset,
+            end_byte: first.offset,
+            start_line: first.number,
+            end_line: first.number,
+            start_column: first.column,
+            end_column: first.column,
+        };
         for token in tokens {
             pos.start_byte = pos.end_byte;
             pos.start_column = pos.end_column;
@@ -519,9 +533,9 @@ impl Engine {
             }
             let id = *parents.last().unwrap();
             if token.kind == "delimiter" {
-                if !token.text.is_empty() {
+                if token.remaining != 0 {
                     let mut n = Node::new("text");
-                    n.literal = token.text;
+                    n.literal = text[token.begin..token.begin + token.remaining].to_string();
                     n.span = pos;
                     pos.start_byte += n.literal.len();
                     pos.start_column += n.literal.len();
@@ -529,7 +543,7 @@ impl Engine {
                     n.span.end_column = pos.start_column;
                     self.add(id, n)?;
                 }
-                for (width, _) in token.opens.iter().rev() {
+                for width in token.opens.iter().rev() {
                     let mut n = Node::new(if byte(text, token.begin) == 126 {
                         "strikethrough"
                     } else if *width == 2 {

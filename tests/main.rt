@@ -41,8 +41,35 @@ fn compare_prose_paths() {
     }
 }
 
+fn compare_markup_paths() {
+    let mut disk = Options::default();
+    disk.spool_threshold = 0;
+    for ending in ["", "\n", "\n\n", "\r", "\r\n"] {
+        let input = format!(
+            "\n## A\tβ\n\n***a** and [ b](x&amp;y) *c*\n\n` z ` and `a\nb`{}",
+            ending
+        );
+        let doc = parse(&input).unwrap();
+        assert_eq!(doc, read(input.as_bytes(), disk).unwrap());
+        let mut text = Vec::new();
+        for node in &doc.nodes {
+            if node.kind == "code" {
+                text.push(node.literal.as_str());
+            }
+            if node.kind == "link" {
+                assert_eq!(node.url, "x&y");
+            }
+        }
+        assert_eq!(text, vec!["z", "a b"]);
+        let strong = doc.nodes.iter().find(|node| node.kind == "strong").unwrap();
+        assert_eq!(&input[strong.span.start_byte..strong.span.end_byte], "**a**");
+        assert_eq!((strong.span.start_line, strong.span.start_column), (4, 2));
+    }
+}
+
 fn main() {
     compare_prose_paths();
+    compare_markup_paths();
     let nested = parse("***β***").unwrap();
     let strong = nested.nodes.iter().find(|n| n.kind == "strong").unwrap();
     assert_eq!((strong.span.start_byte, strong.span.end_byte), (1, 7));

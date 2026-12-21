@@ -100,7 +100,7 @@
       "version": "0.1.0"
     },
     "rattlex_markdown_html": {
-      "commit": "df56ee713aadc41dd7c18960b4afcd9d012da7ed",
+      "commit": "3c4bee13c165c9d1f6544230c1a45deabeb261e4",
       "dependencies": [
         "rattlex_html_escape",
         "rattlex_markdown_ast",
@@ -109,7 +109,7 @@
       "module_sha256": "376101b9c97974cfa3109db3226c4f404e898932bd327e3fa887dc3d3cdd8b0a",
       "requested_by": {
         "rxmd_integration": {
-          "commit": "df56ee713aadc41dd7c18960b4afcd9d012da7ed"
+          "commit": "3c4bee13c165c9d1f6544230c1a45deabeb261e4"
         }
       },
       "requires": {

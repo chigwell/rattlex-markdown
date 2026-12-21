@@ -4,6 +4,18 @@ The 0.1.0 packages are runtime previews. The CLI build uses `proved = False`.
 A green workflow means that the tests and the separate proof targets listed
 below passed for that revision. It provides no theorem about the linked CLI.
 
+## Linked development build
+
+[CLI run 50835304302](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50835304302)
+checked and linked the separate `//:rxmd.proved` target at
+[`7c14332`](https://github.com/chigwell/rattlex-markdown-cli/tree/7c143323aeef3898e9280de64428a400da9fd674).
+The executable reproduced all 652 HTML outputs and matched the runtime
+build's 652 JSON trees. Its dependency graph includes JSON export only.
+The CLI never imports JSON. The linked check covers the current contracts,
+including permissive I/O contracts. It does not establish the functional
+properties below or cover subsequent changes. The 0.1.0 release archive
+is unchanged.
+
 ## Checked functions and open work
 
 Each `//verify:all` build checks an AnTT contract against a source module

@@ -288,7 +288,11 @@ impl Engine {
                     if indent(row) <= 3 && count >= size && skip(text, count) == text.len() {
                         break;
                     }
-                    body.push_str(&strip(row, pad).s);
+                    if pad == 0 {
+                        body.push_str(&row.s);
+                    } else {
+                        body.push_str(&strip(row, pad).s);
+                    }
                     body.push('\n');
                 }
                 let mut n = leaf("code_block", &ls[start..i]);
@@ -406,7 +410,7 @@ impl Engine {
             if begin >= i {
                 continue;
             }
-            let mut body = Vec::new();
+            let mut body = Vec::with_capacity(i - begin);
             for row in &ls[begin..i] {
                 body.push(row.trim());
             }

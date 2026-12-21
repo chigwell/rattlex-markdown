@@ -134,8 +134,28 @@ impl Parser {
                     return Ok(doc);
                 }
             }
-            read_lines(self.memory.as_slice(), &mut lines)?;
-            drop(self.memory);
+            if self.memory.contains(&b'\r') {
+                // Preserve the position of lone CRs and the width of CRLF.
+                read_lines(self.memory.as_slice(), &mut lines)?;
+                drop(self.memory);
+            } else {
+                let text = String::from_utf8(self.memory)
+                    .map_err(|_| String::from("invalid line"))?;
+                let mut offset = 0;
+                for s in text.split('\n') {
+                    if offset == text.len() {
+                        break;
+                    }
+                    lines.push(Line {
+                        s: s.to_string(),
+                        offset,
+                        number: lines.len() + 1,
+                        column: 1,
+                        lazy: false,
+                    });
+                    offset += s.len() + 1;
+                }
+            }
         }
         let mut engine = Engine {
             options: self.options,
@@ -197,6 +217,9 @@ struct Line {
     lazy: bool,
 }
 fn columns(s: &str, mut col: usize) -> usize {
+    if s.is_ascii() && !s.as_bytes().contains(&b'\t') {
+        return col + s.len();
+    }
     for c in s.chars() {
         col += if c == '\t' { 4 - (col - 1) % 4 } else { 1 };
     }
