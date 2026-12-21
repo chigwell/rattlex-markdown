@@ -82,6 +82,11 @@ jobs:
           }
           measure guide 128
           measure text 1024
+          # Larger matched workloads reduce timer quantization for native engines.
+          engines=(rxmd cmark cmark-gfm pulldown-cmark)
+          measure guide 1024
+          measure text 4096
+          measure text 10240
           ) > /bench/results.txt
           /bench/bench report /bench/results.txt
           MEASURE
