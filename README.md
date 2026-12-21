@@ -16,6 +16,42 @@ rxmd --ast README.md
 
 [CLI options](https://github.com/chigwell/rattlex-markdown-cli#html-and-json) · [Benchmark method](benchmarks/)
 
+## Performance
+
+[rxmd 0.1.1](https://github.com/chigwell/rattlex-markdown-cli/releases/tag/v0.1.1) rendered **4 MiB of plain text in 6 ms**. cmark 0.31.2 took 10 ms. On the 1 MiB guide with links, code and multilingual text, cmark finished in 17 ms and rxmd took 21 ms.
+
+[One Linux runner](https://github.com/chigwell/rattlex-markdown/actions/runs/50846081655) ran each command 11 times with one CPU and 4 GiB of memory. Times are medians in milliseconds, including process startup and I/O. Lower is faster. Each chart panel has its own scale.
+
+![Median CLI time for rxmd and cmark on four inputs](benchmarks/charts/cmark.png)
+
+| CLI | Guide 128 KiB | Guide 1 MiB | README 1 MiB | Text 1 MiB | Text 4 MiB | Text 10 MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **rxmd 0.1.1** | **4** | **21** | **10** | **2** | **6** | **20** |
+| cmark 0.31.2 | 3 | 17 | 8 | 3 | 10 | 27 |
+| cmark 0.30.2 | 3 | 19 | 9 | 3 | 11 | 28 |
+| cmark-gfm | 3 | 21 | 8 | 3 | 11 | 28 |
+| MD4C 0.6.0 | 1 | 6 | different HTML | 2 | 8 | 19 |
+| pulldown-cmark | 2 | 9 | 5 | 3 | 8 | 17 |
+| Python-Markdown* | 133 | — | — | 208 | — | — |
+| markdown-it | 194 | — | — | 119 | — | — |
+| league/commonmark | 114 | — | — | 59 | — | — |
+
+*Python-Markdown omitted the final newline on both inputs. Dashes mark unmeasured cases. MD4C produced different README bytes. All other reported times correspond to byte-identical HTML.*
+
+### CLI startup and conversion
+
+On the 128 KiB guide the Python-Markdown CLI took 133 ms and rxmd took 4 ms, about **33×** apart. This includes interpreter startup. A long-running application can see a different ratio.
+
+![Median time for a single conversion with rxmd, cmark, PHP, Python and JavaScript](benchmarks/charts/cli.png)
+
+### Native engines
+
+The geometric mean of cmark 0.31.2 time divided by rxmd time was **1.50×** across three plain text inputs and **1.09×** across all six. Each input has equal weight. The timer resolution was 1 ms, so small differences on short runs warrant caution. The plain text scanner handles simple ASCII paragraphs. Rich markup uses the general parser.
+
+![Native CLI medians for mixed markup and plain text](benchmarks/charts/native.png)
+
+The largest stress test matched cmark on **512 MiB** of text in 1.10 s with 1,325,604 KiB peak RSS. See [raw timings, memory, versions and reproduction steps](benchmarks/).
+
 ## Use the library
 
 Install [Rattlex v0.0.1](https://github.com/chigwell/rattlex#install-a-release) on x86-64 Linux with AVX2. In an existing [rpack](https://github.com/chigwell/rpack) project, add the parser and renderer.
