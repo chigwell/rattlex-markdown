@@ -1,5 +1,46 @@
 # Markdown CLI benchmarks
 
+## Mixed markup improvements on main
+
+[Run 50841449565](https://github.com/chigwell/rattlex-markdown/actions/runs/50841449565)
+compared the [0adab95 runtime archive](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50839196617)
+with the published 0.1.0 archive and cmark 0.31.2 on the same AMD EPYC 9V74 runner.
+The [workflow](https://github.com/chigwell/rattlex-markdown/blob/073652e0395afa648d39846de88c56a206909a36/.github/workflows/benchmark.yml)
+pins the earlier README and release hashes. The container had a one-CPU quota
+and 4 GiB of memory. Each entry is the median of 11 fresh processes, including
+startup and I/O, with rotating launch order and 1 ms timer resolution. The
+separate AnTT build was checked for output parity and excluded from timing.
+
+| Input | 0.1.0 ms | 0adab95 ms | cmark ms | 0adab95 MiB/s | cmark MiB/s | 0adab95 peak KiB | cmark peak KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Guide 128 KiB | 4 | 4 | 3 | 31.3 | 41.7 | 4,896 | 3,196 |
+| Guide 1 MiB | 29 | 25 | 21 | 40.0 | 47.6 | 26,264 | 15,348 |
+| Repeated README 1 MiB | 16 | 13 | 10 | 76.9 | 100.0 | 13,212 | 6,764 |
+| Text 1 MiB | 3 | 3 | 4 | 333.3 | 250.0 | 3,872 | 3,996 |
+| Text 4 MiB | 8 | 8 | 15 | 500.0 | 266.7 | 12,544 | 12,408 |
+| Text 10 MiB | 23 | 23 | 38 | 434.8 | 263.2 | 35,588 | 28,404 |
+
+The three programs agreed byte for byte on every input above. The parser
+now splits LF-only input in memory without accumulating each byte of each
+line. It tracks unmatched delimiters by count and avoids extra copies of
+simple URLs and inline code. The renderer emits runs of leaf nodes directly.
+The 1 MiB README took 18.75% less time and the 1 MiB guide took 13.8% less.
+The plaintext medians were unchanged. The guide and README still cost
+more time and peak memory than cmark. Compare within a run because the
+processor and load can change.
+
+The [stress run](results/0adab95/stress.txt) matched cmark through 512 MiB,
+using 1,325,732 KiB peak RSS and a 512 MiB logical spool for the largest
+document. See the [full report](results/0adab95/report.md),
+[raw timings](results/0adab95/results.txt), [host and versions](results/0adab95/environment.txt)
+and [runtime archive checksum](results/0adab95/SHA256SUMS).
+Only rows marked `exact` are comparable. While the artifact is available,
+use the following command to repeat the run.
+
+```sh
+gh workflow run benchmark.yml -R chigwell/rattlex-markdown --ref main -f run=50839196617
+```
+
 ## rxmd 0.1.0 on native Linux x86-64
 
 The [release measurement](https://github.com/chigwell/rattlex-markdown/actions/runs/50829866578) used the [published archive](https://github.com/chigwell/rattlex-markdown-cli/releases/tag/v0.1.0) on an Intel Xeon 6975P-C. Its [SHA-256](results/v0.1.0/SHA256SUMS) matches the archive from [CLI CI](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50828787935). Docker limited the job to one CPU and 4 GiB of memory. The output check saved a complete copy and compared it against cmark 0.31.2. After that check, eleven fresh processes per engine and workload read stdin and wrote to `/dev/null` with a rotating starting order. Medians include startup. The timer resolution was 1 ms.

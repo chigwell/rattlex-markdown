@@ -69,6 +69,26 @@ The suite checks all 652 IDs and compares complete trees after feeding one byte 
 
 ## Native CLI performance
 
+The [development build at 0adab95](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50839196617)
+reduced median conversion time by **19% on the README** and **14% on the guide**
+relative to 0.1.0. Both rxmd builds beat cmark on the plain text inputs.
+cmark still finished first among these three on the two markup-heavy inputs.
+
+| Input | rxmd 0.1.0 | rxmd 0adab95 | cmark 0.31.2 |
+| --- | ---: | ---: | ---: |
+| Repeated README, 1 MiB | 16 ms | 13 ms | 10 ms |
+| Mixed guide, 1 MiB | 29 ms | 25 ms | 21 ms |
+| Plain text, 4 MiB | 8 ms | 8 ms | 15 ms |
+| Plain text, 10 MiB | 23 ms | 23 ms | 38 ms |
+
+[Run 50841449565](https://github.com/chigwell/rattlex-markdown/actions/runs/50841449565)
+used one AMD EPYC 9V74 runner. Each median covers 11 fresh processes. All three
+CLIs produced byte-identical HTML. See [all six inputs and raw measurements](benchmarks/).
+The runtime binary and the separately checked binary share a source revision.
+Only the runtime binary was timed.
+
+### Original release measurement on Intel
+
 The [rxmd 0.1.0 Linux archive](https://github.com/chigwell/rattlex-markdown-cli/releases/tag/v0.1.0) rendered 4 MiB of simple ASCII paragraphs in **6 ms** against **10 ms** for cmark 0.31.2. The 10 MiB input went through a temporary file and finished in **21 ms** against **27 ms**. On the 1 MiB README workload, cmark finished in **8 ms** and rxmd in **13 ms**. The two programs emitted identical HTML on all six inputs.
 
 [GitHub Actions run 50829866578](https://github.com/chigwell/rattlex-markdown/actions/runs/50829866578) used an Intel Xeon 6975P-C runner with a one-CPU quota and 4 GiB of memory. Each median includes process startup, stdin, parsing, rendering and stdout. Eleven processes ran per input with rotated order and a 1 ms clock resolution. Only byte-identical conversions are shown.

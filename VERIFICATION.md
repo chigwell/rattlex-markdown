@@ -6,6 +6,11 @@ below passed for that revision. It provides no theorem about the linked CLI.
 
 ## Linked development build
 
+The optimized [CLI at 0adab95](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50839196617)
+passed the same linked checks and all 652 HTML and JSON comparisons after
+the parser and renderer changes. Its checked binary and runtime binary are
+separate artifacts. See the [runtime measurements](benchmarks/).
+
 [CLI run 50835304302](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50835304302)
 checked and linked the separate `//:rxmd.proved` target at
 [`7c14332`](https://github.com/chigwell/rattlex-markdown-cli/tree/7c143323aeef3898e9280de64428a400da9fd674).
