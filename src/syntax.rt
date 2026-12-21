@@ -21,7 +21,13 @@ pub fn skip(s: &str, mut i: usize) -> usize {
     i
 }
 pub fn needs_unescape(s: &str) -> bool {
-    s.bytes().any(|c| matches!(c, 92 | 38 | 0))
+    // A query separator needs no decoding unless it starts an entity.
+    for (i, c) in s.bytes().enumerate() {
+        if c == 0 || c == 92 || (c == 38 && decode_one(&s[i..]).is_some()) {
+            return true;
+        }
+    }
+    false
 }
 
 pub fn unescape(s: &str) -> String {

@@ -77,9 +77,62 @@ fn literal_paragraph(name: &str, input: &str) {
     assert!(text == input);
 }
 
+fn delimiter_searches() {
+    // Every '_' fails against the accumulating '*' openers. Doubling the
+    // input used to quadruple the number of opener comparisons.
+    literal_paragraph("mismatched delimiters", &format!("{}end", "*a_ ".repeat(20000)));
+
+    // A miss must not hide a match of another class, a newly pushed opener,
+    // or an opener outside a nested link or image.
+    let mut options = Options::default();
+    options.gfm = true;
+    for (input, kind, span) in [
+        ("*a_ b*", "emph", "*a_ b*"),
+        ("a**b* c**", "strong", "**b* c**"),
+        ("**z _a*b_ c*", "emph", "*z _a*b_ c*"),
+        ("a*b*c", "emph", "*b*"),
+        ("~a~~ b~", "strikethrough", "~a~~ b~"),
+        ("*x [![x*](i) y*](l) z*", "emph", "*x [![x*](i) y*](l) z*"),
+    ] {
+        let mut parser = Parser::new(options);
+        parser.feed(input.as_bytes()).unwrap();
+        let doc = parser.finish().unwrap();
+        doc.validate().unwrap();
+        assert!(doc.nodes.iter().any(|node| {
+            node.kind == kind && &input[node.span.start_byte..node.span.end_byte] == span
+        }), "missing {} in {}", kind, input);
+    }
+}
+
+fn quote_depth() {
+    let input = format!("{}text", "> ".repeat(5000));
+    for spool_threshold in [0, usize::MAX] {
+        for max_depth in [128, 4999, 5000] {
+            let mut p = Parser::new(Options { max_depth, spool_threshold, ..Options::default() });
+            p.feed(input.as_bytes()).unwrap();
+            if max_depth < 5000 {
+                assert!(matches!(p.finish(), Err(e) if e == "block depth limit"));
+            } else {
+                let doc = p.finish().unwrap();
+                doc.validate().unwrap();
+                assert_eq!(doc.nodes.len(), 5003);
+                for i in 1..=5000 {
+                    let quote = &doc.nodes[i];
+                    assert_eq!(quote.kind, "block_quote");
+                    assert_eq!(quote.span.start_byte, (i - 1) * 2);
+                    assert_eq!(quote.span.start_column, (i - 1) * 2 + 1);
+                    assert_eq!(quote.span.end_byte, input.len());
+                }
+            }
+        }
+    }
+}
+
 fn main() {
+    quote_depth();
     short_paragraphs();
     late_references();
+    delimiter_searches();
     literal_paragraph("unmatched delimiters", &format!("{}end", "*x ".repeat(4096)));
     literal_paragraph("unmatched brackets", &format!("{}end", "[".repeat(8192)));
     literal_paragraph("long paragraph", &"abcdefgh".repeat(131072));

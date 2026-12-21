@@ -18,14 +18,39 @@ fn event_checks() {
     let long = "a".repeat(94);
     for threshold in [0, usize::MAX] {
         let opts = Options { spool_threshold: threshold, ..Options::default() };
+        for rule in ["* **", "* * *", "- --", "* a\n  * **", "___", "> * **"] {
+            let doc = rattlex_markdown::parse(rule).unwrap();
+            let (actual, _) = converted(rule, opts, true, true, false).unwrap();
+            assert_eq!(actual, render_with(&doc, true, true, false));
+        }
+        let deep = format!("{}text", "> ".repeat(5000));
+        let raised = Options { max_depth: 5000, ..opts };
+        assert!(matches!(converted(&deep, opts, true, true, false), Err(e) if e == "block depth limit"));
+        let expected = format!("{}<p>text</p>\n{}", "<blockquote>\n".repeat(5000), "</blockquote>\n".repeat(5000));
+        assert_eq!(converted(&deep, raised, true, true, false).unwrap().0, expected);
         for input in [
             "## H ###\n\nSome *words*, **bold**, `<&>` and [café](/é).\n",
             "- item\n- [two words](javascript:bad)\n\n> quote\n> hello",
             "Open [x](<a b?c=1&amp;d=2> \"a&amp;b\") then ` code `.",
             "First\n\n<div>raw</div>\n\nNext\n\n```js\n<code>\n```",
+            "<div>\n\t<img src='x'>\n</div>\n\n## Links\n\n- [a](/a)\n\t- [b](/b)\n    - c\n- d",
+            "<span>\nraw\n \t\nNext\n\n<hr>",
+            "Before\n\n- a\n    - b\n        - c\n    - d\n- e",
             "Prior\n\nSee [late].\n\n[late]: /url",
             "Prior\n\n*two\nlines*",
             "Prior\n\nA ***nested*** span",
+            "A ***café*** with ___strong___ and \\*escaped\\* marks.",
+            "A <span class='a'>raw</span> and <user@example.net> and <javascript:bad>",
+            "A <!a@b> or <!DOCTYPE html> and <!-- comment -->.",
+            "A <i\ntitle='x'> and <b>text</b> end",
+            "a_b_c <x:y> [a\\]b](url) ![<i>alt</i>](url)",
+            "> quote\n> \n> > next\n> > another\n\n- a\n  - b\n    - c\n  - d\n- e",
+            "> outer\n> > inner\n> lazy",
+            "- one\n  - two\n\n  - three\n- four",
+            "`a ``b ```c ``d ````e",
+            "*a_ *a_ *a_ ***end***",
+            "unmatched [[[brackets]]] and ![text]",
+            "Test *a_ *a_ and _a*\n\n[ref]: /x",
             "Prior\n\n![alt](x)\n",
             "Prior\n\n![<b> *nested* & text](javascript:bad)",
             "Before ![a **b** `<c>` &amp; \"quotes\"](/x \"&lt;t&gt;\") after",
@@ -69,6 +94,7 @@ fn event_checks() {
         for input in [
             "x **b**", "- a\n- b", "a [b c](d)", "a\n\nb", "a\nz",
             "![a *b*](x)", "![a ![b](c)](d)", "[![a](x)](y)", "> a\n> b", "- x\n\n- y",
+            "> > x", "> \n> > a", "- x\n  - y\n- z", "***x***", "a_b_c", "x <b>y</b>", "a \\* b",
             "aa\nb\nc\n", "1. a\n2. b", "2) x", "```\nx\n```", "text\n\n> quote\n> two",
             "a **b *x* c**", "![`a]b`](y)", "+ a\n+ b", "[*a*](d)", "a [*b*](d)", "a ***b***", "a &amp; b", "<http://example.com>",
         ] {

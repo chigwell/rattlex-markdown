@@ -2,6 +2,7 @@ name: Package checks
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
+  actions: read
 
 jobs:
   check:
@@ -15,7 +16,25 @@ jobs:
         with:
           path: package
           persist-credentials: false
+      - name: Reuse a successful main build of this exact release commit
+        id: prior
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A tag can trigger the same expensive proofs twice. If the
+          # lookup fails or the SHA is new, run every normal check.
+          if runs=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+              -f event=push -f branch=main -f head_sha="$GITHUB_SHA" -f status=success) &&
+             prior=$(jq -er --arg sha "$GITHUB_SHA" '
+               [.workflow_runs[] | select(.head_sha == $sha and .event == "push"
+                 and .head_branch == "main" and .conclusion == "success"
+                 and .path == ".github/workflows/ci.yml")][0].html_url // empty' <<< "$runs"); then
+            echo "Verified on main at $prior" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "verified=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Install Rattlex v0.0.1, Bazel 9.3.1 and rpack 0.2.0
+        if: steps.prior.outputs.verified != 'true'
         run: |
           mkdir -p target/bin
           curl -fsSL --retry 3 https://raw.githubusercontent.com/chigwell/rattlex/8b549ae781ceede2249e729fcba9754df195aed8/install.sh -o target/install.sh
@@ -30,14 +49,17 @@ jobs:
           chmod +x target/bin/bazel target/bin/rpack
           echo "$PWD/target/bin" >> "$GITHUB_PATH"
       - name: Check locked dependency graph
+        if: steps.prior.outputs.verified != 'true'
         run: |
           rpack check
           rpack install --locked
       - name: Run Rattlex tests
+        if: steps.prior.outputs.verified != 'true'
         run: |
           bazel run --jobs=3 --lockfile_mode=error //tests:suite
           bazel run --jobs=3 --lockfile_mode=error //tests:stress
       - name: Compare every CommonMark example and stream partition
+        if: steps.prior.outputs.verified != 'true'
         working-directory: package/integration
         run: |
           rpack check
@@ -49,4 +71,5 @@ jobs:
           echo "a2a45e98be9fca95f564f927265a0f63beea6cae5369d1cf4bde44caa51b2a3a  ../target/extensions.txt" | sha256sum -c -
           bazel run --jobs=3 --lockfile_mode=error //:gfm -- "$PWD/../target/extensions.txt"
       - name: Verify parser decisions
+        if: steps.prior.outputs.verified != 'true'
         run: bazel build --jobs=2 --lockfile_mode=error //verify:all

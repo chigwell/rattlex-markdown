@@ -2,7 +2,7 @@
 use super::*;
 use std::collections::HashSet;
 
-impl Engine {
+impl Engine<'_> {
     pub(super) fn append_notes(&mut self) -> Result<(), String> {
         if self.notes.is_empty() {
             return Ok(());
@@ -14,7 +14,7 @@ impl Engine {
             node.start = i + 1;
             node.span = range(lines);
             let id = self.add(list, node)?;
-            self.blocks(id, lines, 1)?;
+            self.blocks(id, lines, 1, 1)?;
         }
         Ok(())
     }

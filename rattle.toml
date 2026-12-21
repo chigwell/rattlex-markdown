@@ -1,6 +1,6 @@
 [package]
 name = "rattlex_markdown"
-version = "0.1.3"
+version = "0.1.4"
 
 [toolchain]
 path = "../rattlex/rattlex"

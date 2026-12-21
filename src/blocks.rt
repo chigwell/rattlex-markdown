@@ -1,40 +1,61 @@
 use super::*;
 use crate::syntax::*;
 
-fn indent(l: &Line) -> usize {
-    let mut n = 0;
-    for b in l.s.bytes() {
-        match b {
-            32 => n += 1,
-            9 => n += 4 - (l.column - 1 + n) % 4,
-            _ => break,
-        }
-    }
-    n
+// A tab consumes one byte but may straddle a container boundary.
+#[derive(Clone, Copy)]
+struct Indent {
+    bytes: usize,
+    width: usize,
 }
-fn strip(l: &Line, n: usize) -> Line {
-    let mut i = 0;
+fn indentation(s: &str, column: usize, limit: usize) -> Indent {
+    let mut bytes = 0;
     let mut width = 0;
-    while width < n && i < l.s.len() {
-        match byte(&l.s, i) {
+    while width < limit && bytes < s.len() {
+        match s.as_bytes()[bytes] {
             32 => width += 1,
-            9 => width += 4 - (l.column - 1 + width) % 4,
+            9 => width += 4 - (column - 1 + width) % 4,
             _ => break,
         }
-        i += 1;
+        bytes += 1;
     }
-    let mut out = l.cut(i);
-    if width > n {
-        out.s = format!("{}{}", " ".repeat(width - n), out.s);
-        out.column -= width - n;
-        out.virtual_spaces += width - n;
+    Indent { bytes, width }
+}
+fn indent(l: &Line<'_>) -> Indent {
+    indentation(&l.s, l.column, usize::MAX)
+}
+fn content<'a>(l: &Line<'a>, offset: usize, extra: usize) -> Line<'a> {
+    let mut out = l.cut(offset);
+    if extra != 0 {
+        out.s = Cow::Owned(format!("{}{}", " ".repeat(extra), out.s));
+        out.column -= extra;
+        out.virtual_spaces += extra;
     }
     out
 }
-fn joined(lines: &[Line]) -> String {
+fn strip<'a>(l: &Line<'a>, n: usize) -> Line<'a> {
+    let prefix = indentation(&l.s, l.column, n);
+    content(l, prefix.bytes, prefix.width.saturating_sub(n))
+}
+fn append_code(body: &mut String, l: &Line<'_>, n: usize) {
+    let prefix = indentation(&l.s, l.column, n);
+    for _ in n..prefix.width {
+        body.push(' ');
+    }
+    body.push_str(&l.s[prefix.bytes..]);
+    body.push('\n');
+}
+fn trim_after<'a>(l: &Line<'a>, start: usize) -> Line<'a> {
+    let rest = l.s[start..].trim_start_matches([' ', '\t']);
+    l.cut(l.s.len() - rest.len())
+}
+fn joined(lines: &[Line<'_>], trim: bool) -> String {
     let mut body = String::new();
     for l in lines {
-        body.push_str(&l.s);
+        if trim {
+            body.push_str(l.s.trim_start_matches([' ', '\t']));
+        } else {
+            body.push_str(&l.s);
+        }
         body.push('\n');
     }
     body
@@ -54,19 +75,18 @@ pub(super) fn rule(s: &str) -> bool {
     }
     n >= 3
 }
-fn setext(l: &Line) -> usize {
+fn setext(l: &Line<'_>, prefix: Indent) -> usize {
     if l.lazy {
         return 0;
     }
-    let s = l.s.trim_matches([' ', '\t']);
-    if indent(l) > 3 || s.is_empty() || !s.bytes().all(|b| b == byte(s, 0)) {
+    let c = byte(&l.s, prefix.bytes);
+    if prefix.width > 3 || !matches!(c, 61 | 45) {
         return 0;
     }
-    match byte(s, 0) {
-        61 => 1,
-        45 => 2,
-        _ => 0,
+    if !l.s[prefix.bytes..].trim_end_matches([' ', '\t']).bytes().all(|b| b == c) {
+        return 0;
     }
+    if c == 61 { 1 } else { 2 }
 }
 pub(super) fn fence(s: &str) -> usize {
     let c = byte(s, 0);
@@ -96,7 +116,7 @@ pub(super) fn heading_body(s: &str, h: usize) -> &str {
     }
     t.trim_matches([' ', '\t'])
 }
-fn html(s: &str, interrupt: bool) -> Option<&'static str> {
+pub(super) fn html(s: &str, interrupt: bool) -> Option<&'static str> {
     if !s.starts_with('<') {
         return None;
     }
@@ -139,20 +159,21 @@ fn html(s: &str, interrupt: bool) -> Option<&'static str> {
     }
     None
 }
+#[derive(Clone, Copy)]
 struct Marker {
     marker: u8,
     start: usize,
     width: usize,
-    padding: usize,
     offset: usize,
+    extra: usize,
+    blank: bool,
     ordered: bool,
 }
-fn marker(l: &Line) -> Option<Marker> {
-    let spaces = indent(l);
-    if spaces >= 4 {
+fn marker(l: &Line<'_>, prefix: Indent) -> Option<Marker> {
+    if prefix.width >= 4 {
         return None;
     }
-    let s = l.s.trim_start_matches([' ', '\t']);
+    let s = &l.s[prefix.bytes..];
     let mut i = 0;
     while byte(s, i).is_ascii_digit() && i < 10 {
         i += 1;
@@ -169,58 +190,72 @@ fn marker(l: &Line) -> Option<Marker> {
     } else {
         s[..i].parse::<usize>().ok()?
     };
-    let offset = l.s.len() - s.len() + i + 1;
-    let after = l.cut(offset);
-    let pad = indent(&after);
-    let width = if after.blank() || pad > 4 { 1 } else { pad };
+    let after = &s[i + 1..];
+    let marker_width = prefix.width + i + 1;
+    let column = l.column + marker_width;
+    let pad = indentation(after, column, usize::MAX);
+    let blank = pad.bytes == after.len();
+    let (used, width) = if blank || pad.width > 4 {
+        (indentation(after, column, 1), 1)
+    } else {
+        (pad, pad.width)
+    };
     Some(Marker {
         marker: c,
         start,
-        width: spaces + i + 1 + width,
-        padding: width,
-        offset,
+        width: marker_width + width,
+        offset: prefix.bytes + i + 1 + used.bytes,
+        extra: used.width.saturating_sub(width),
+        blank,
         ordered: i > 0,
     })
 }
-fn interrupts(l: &Line) -> bool {
-    if l.blank() {
+fn starts_block(s: &str) -> bool {
+    s.starts_with('>') || rule(s) || fence(s) > 0 || atx(s) > 0 || html(s, true).is_some()
+}
+fn interrupts(l: &Line<'_>, prefix: Indent, in_list: bool) -> bool {
+    if prefix.bytes == l.s.len() {
         return true;
     }
-    if indent(l) > 3 {
+    if prefix.width > 3 {
         return false;
     }
-    let s = l.s.trim_start_matches([' ', '\t']);
-    if s.starts_with('>') || rule(s) || fence(s) > 0 || atx(s) > 0 || html(s, true).is_some() {
+    if starts_block(&l.s[prefix.bytes..]) {
         return true;
     }
-    if let Some(m) = marker(l) {
-        return (!m.ordered || m.start == 1) && !l.cut(m.offset).blank();
+    if let Some(m) = marker(l, prefix) {
+        return in_list || ((!m.ordered || m.start == 1) && !m.blank);
     }
     false
 }
-fn lazy(l: &Line) -> bool {
-    let s = l.s.trim_start_matches([' ', '\t']);
+fn lazy(l: &Line<'_>) -> bool {
+    let prefix = indent(l);
+    let s = &l.s[prefix.bytes..];
     if s.starts_with('>') {
         return !s[1..].trim().is_empty();
     }
-    if let Some(m) = marker(l) {
-        return !l.cut(m.offset).blank();
+    if prefix.width >= 4 || s.is_empty() {
+        return false;
     }
-    !interrupts(l) && indent(l) < 4
+    if let Some(m) = marker(l, prefix) {
+        return !m.blank;
+    }
+    !starts_block(s)
 }
-fn leaf(kind: &str, ls: &[Line]) -> Node {
+fn leaf(kind: &str, ls: &[Line<'_>]) -> Node {
     let mut n = Node::new(kind);
     n.span = range(ls);
     n
 }
-impl Engine {
+impl<'a> Engine<'a> {
     pub(super) fn blocks(
         &mut self,
         parent: usize,
-        ls: &[Line],
+        ls: &[Line<'a>],
         depth: usize,
+        frames: usize,
     ) -> Result<(), String> {
-        if depth > self.options.max_depth || depth > 256 {
+        if depth > self.options.max_depth || frames > 256 {
             return Err(String::from("block depth limit"));
         }
         let mut i = 0;
@@ -228,35 +263,37 @@ impl Engine {
             let l = &ls[i];
             let start = i;
             i += 1;
-            if l.blank() {
+            let prefix = indent(l);
+            if prefix.bytes == l.s.len() {
                 continue;
             }
-            let pad = indent(l);
+            let pad = prefix.width;
             if pad >= 4 {
                 let mut body = String::new();
-                let mut end = start;
-                while i < ls.len() && (ls[i].blank() || indent(&ls[i]) >= 4) {
+                let mut end = i;
+                while i < ls.len() {
+                    let next = indent(&ls[i]);
+                    if next.bytes != ls[i].s.len() {
+                        if next.width < 4 {
+                            break;
+                        }
+                        end = i + 1;
+                    }
                     i += 1;
                 }
-                for j in start..i {
-                    if !ls[j].blank() {
-                        end = j + 1;
-                    }
-                }
                 for line in &ls[start..end] {
-                    body.push_str(&strip(line, 4).s);
-                    body.push('\n');
+                    append_code(&mut body, line, 4);
                 }
                 let mut n = leaf("code_block", &ls[start..end]);
                 n.literal = body;
                 self.add(parent, n)?;
                 continue;
             }
-            let s = l.s.trim_start_matches([' ', '\t']);
+            let s = &l.s[prefix.bytes..];
             if self.options.extensions && start == 0 && depth == 0 && s == "---" {
-                if let Some(stop) = ls[i..].iter().position(|line| line.s == "---") {
+                if let Some(stop) = ls[i..].iter().position(|line| line.s.as_ref() == "---") {
                     let mut n = leaf("front_matter", &ls[start..i + stop + 1]);
-                    n.literal = joined(&ls[i..i + stop]);
+                    n.literal = joined(&ls[i..i + stop], false);
                     self.add(parent, n)?;
                     i += stop + 1;
                     continue;
@@ -274,8 +311,8 @@ impl Engine {
                             && byte(s, end + 1) == 58
                             && !self.note_ids.contains_key(&key)
                         {
-                            let mut lines = vec![l.trim().cut(end + 2).trim()];
-                            while i < ls.len() && (indent(&ls[i]) >= 4 || ls[i].blank()) {
+                            let mut lines = vec![trim_after(l, prefix.bytes + end + 2)];
+                            while i < ls.len() && (indent(&ls[i]).width >= 4 || ls[i].blank()) {
                                 lines.push(strip(&ls[i], 4));
                                 i += 1;
                             }
@@ -292,17 +329,13 @@ impl Engine {
                 while i < ls.len() {
                     let row = &ls[i];
                     i += 1;
-                    let text = row.s.trim_start_matches([' ', '\t']);
+                    let lead = indent(row);
+                    let text = &row.s[lead.bytes..];
                     let count = run(text, 0, byte(s, 0));
-                    if indent(row) <= 3 && count >= size && skip(text, count) == text.len() {
+                    if lead.width <= 3 && count >= size && skip(text, count) == text.len() {
                         break;
                     }
-                    if pad == 0 {
-                        body.push_str(&row.s);
-                    } else {
-                        body.push_str(&strip(row, pad).s);
-                    }
-                    body.push('\n');
+                    append_code(&mut body, row, pad);
                 }
                 let mut n = leaf("code_block", &ls[start..i]);
                 n.literal = body;
@@ -330,14 +363,14 @@ impl Engine {
                     }
                 }
                 let mut n = leaf("html_block", &ls[start..i]);
-                n.literal = joined(&ls[start..i]);
+                n.literal = joined(&ls[start..i], false);
                 self.add(parent, n)?;
                 continue;
             }
             let h = atx(s);
             if h > 0 {
-                let mut body = l.trim().cut(h).trim();
-                body.s = heading_body(s, h).to_string();
+                let mut body = trim_after(l, prefix.bytes + h);
+                body.truncate(heading_body(s, h).len());
                 let mut n = leaf("heading", &ls[start..i]);
                 n.level = h;
                 let id = self.add(parent, n)?;
@@ -354,11 +387,14 @@ impl Engine {
                 let mut cont = false;
                 while i < ls.len() {
                     let row = &ls[i];
-                    if indent(row) < 4 && row.s.trim_start_matches([' ', '\t']).starts_with('>') {
-                        let sub = strip(&row.trim().cut(1), 1);
+                    let lead = indent(row);
+                    if lead.width < 4 && byte(&row.s, lead.bytes) == 62 {
+                        let after = lead.bytes + 1;
+                        let gap = indentation(&row.s[after..], row.column + lead.width + 1, 1);
+                        let sub = content(row, after + gap.bytes, gap.width.saturating_sub(1));
                         cont = lazy(&sub);
                         nested.push(sub);
-                    } else if cont && !interrupts(row) {
+                    } else if cont && !interrupts(row, lead, false) {
                         let mut continuation = row.clone();
                         continuation.lazy = true;
                         nested.push(continuation);
@@ -367,12 +403,36 @@ impl Engine {
                     }
                     i += 1;
                 }
-                let id = self.add(parent, leaf("block_quote", &ls[start..i]))?;
-                self.blocks(id, &nested, depth + 1)?;
+                let mut id = self.add(parent, leaf("block_quote", &ls[start..i]))?;
+                let mut level = depth + 1;
+                // A one-line quote has no lazy continuation. Consume adjacent
+                // ASCII markers iteratively, retaining each node and span.
+                // Tabs and indentation return to the regular block parser.
+                if nested.len() == 1 && nested[0].s.starts_with('>') {
+                    let mut span = range(&nested);
+                    let mut offset = 0;
+                    while byte(&nested[0].s, offset) == 62
+                        && byte(&nested[0].s, offset + 1) != 9
+                    {
+                        if level > self.options.max_depth || frames >= 256 {
+                            return Err(String::from("block depth limit"));
+                        }
+                        let mut quote = Node::new("block_quote");
+                        quote.span = span;
+                        id = self.add(id, quote)?;
+                        let width = if byte(&nested[0].s, offset + 1) == 32 { 2 } else { 1 };
+                        offset += width;
+                        span.start_column += width;
+                        span.start_byte += width;
+                        level += 1;
+                    }
+                    nested[0] = nested[0].cut(offset);
+                }
+                self.blocks(id, &nested, level, frames + 1)?;
                 continue;
             }
-            if let Some(m) = marker(l) {
-                i = self.list(parent, ls, start, m, depth)?;
+            if let Some(m) = marker(l, prefix) {
+                i = self.list(parent, ls, start, m, depth, frames)?;
                 continue;
             }
             if self.options.gfm && i < ls.len() && s.contains('|') {
@@ -390,8 +450,9 @@ impl Engine {
                 {
                     break;
                 }
-                level = setext(&ls[i]);
-                if level != 0 || interrupts(&ls[i]) {
+                let lead = indent(&ls[i]);
+                level = setext(&ls[i], lead);
+                if level != 0 || interrupts(&ls[i], lead, false) {
                     break;
                 }
                 if self.options.extensions && ls[i].s.starts_with("[^") && ls[i].s.contains("]:") {
@@ -400,8 +461,8 @@ impl Engine {
                 i += 1;
             }
             let mut begin = start;
-            if s.starts_with('[') {
-                let raw = joined(&ls[start..i].iter().map(|x| x.trim()).collect::<Vec<_>>());
+            if s.starts_with('[') && (i > start + 1 || s.contains("]:")) {
+                let raw = joined(&ls[start..i], true);
                 let mut rest = raw.as_str();
                 while let Some((key, url, title, used)) = definition(rest) {
                     if !self.refs.contains_key(&key) {
@@ -419,7 +480,7 @@ impl Engine {
                 body.push(row.trim());
             }
             let last = body.last_mut().unwrap();
-            last.s.truncate(last.s.trim_end_matches([' ', '\t']).len());
+            last.truncate(last.s.trim_end_matches([' ', '\t']).len());
             if level != 0 {
                 i += 1;
             }
@@ -436,10 +497,11 @@ impl Engine {
     fn list(
         &mut self,
         parent: usize,
-        ls: &[Line],
+        ls: &[Line<'a>],
         start: usize,
         first: Marker,
         depth: usize,
+        frames: usize,
     ) -> Result<usize, String> {
         let mut list = Node::new("list");
         list.literal = String::from(if first.ordered { "ordered" } else { "bullet" });
@@ -449,8 +511,13 @@ impl Engine {
         let mut loose = false;
         let mut trailing = false;
         while i < ls.len() {
-            let Some(m) = marker(&ls[i]) else {
-                break;
+            let m = if i == start {
+                first
+            } else {
+                let Some(next) = marker(&ls[i], indent(&ls[i])) else {
+                    break;
+                };
+                next
             };
             if m.marker != first.marker || rule(ls[i].s.trim_start()) {
                 break;
@@ -459,8 +526,7 @@ impl Engine {
                 loose = true;
             }
             let pos = i;
-            let rest = ls[i].cut(m.offset);
-            let mut sub = strip(&rest, m.padding);
+            let mut sub = content(&ls[i], m.offset, m.extra);
             let mut task = None;
             if self.options.gfm
                 && (sub.s.starts_with("[ ] ")
@@ -477,7 +543,8 @@ impl Engine {
             trailing = false;
             while i < ls.len() {
                 let row = &ls[i];
-                if row.blank() {
+                let prefix = indent(row);
+                if prefix.bytes == row.s.len() {
                     trailing = true;
                     cont = false;
                     nested.push(row.clone());
@@ -487,14 +554,14 @@ impl Engine {
                     }
                     continue;
                 }
-                if indent(row) >= m.width {
+                if prefix.width >= m.width {
                     let body = strip(row, m.width);
                     if trailing && body.s.starts_with('[') && definition(&body.s).is_some() {
                         loose = true;
                     }
                     cont = lazy(&body);
                     nested.push(body);
-                } else if cont && marker(row).is_none() && !interrupts(row) {
+                } else if cont && !interrupts(row, prefix, true) {
                     let mut continuation = row.clone();
                     continuation.lazy = true;
                     nested.push(continuation);
@@ -510,7 +577,7 @@ impl Engine {
                 t.literal = String::from(if checked { "checked" } else { "unchecked" });
                 self.add(item, t)?;
             }
-            self.blocks(item, &nested, depth + 1)?;
+            self.blocks(item, &nested, depth + 1, frames + 1)?;
             let kids = &self.doc.nodes[item].children;
             for pair in kids.windows(2) {
                 let a = self.doc.nodes[pair[0]].span.end_line;
@@ -528,12 +595,12 @@ impl Engine {
         self.doc.nodes[id].tight = !loose;
         Ok(i)
     }
-    fn table(&mut self, parent: usize, ls: &[Line], start: usize) -> Result<Option<usize>, String> {
+    fn table(&mut self, parent: usize, ls: &[Line<'a>], start: usize) -> Result<Option<usize>, String> {
         let Some(align) = table_header(&ls[start], &ls[start + 1]) else {
             return Ok(None);
         };
         let mut end = start + 2;
-        while end < ls.len() && !interrupts(&ls[end]) {
+        while end < ls.len() && !interrupts(&ls[end], indent(&ls[end]), false) {
             end += 1;
         }
         let table = self.add(parent, leaf("table", &ls[start..end]))?;
@@ -571,7 +638,7 @@ impl Engine {
         Ok(Some(end))
     }
 }
-fn table_header(row: &Line, delimiter: &Line) -> Option<Vec<Line>> {
+fn table_header<'a>(row: &Line<'a>, delimiter: &Line<'a>) -> Option<Vec<Line<'a>>> {
     let align = cells(delimiter);
     if align.is_empty() || align.len() != cells(row).len() {
         return None;
@@ -584,14 +651,14 @@ fn table_header(row: &Line, delimiter: &Line) -> Option<Vec<Line>> {
     }
     Some(align)
 }
-fn cells(row: &Line) -> Vec<Line> {
+fn cells<'a>(row: &Line<'a>) -> Vec<Line<'a>> {
     let mut out = Vec::new();
     let mut begin = 0;
     for (i, b) in row.s.bytes().enumerate() {
         if b == 124 && (i == 0 || byte(&row.s, i - 1) != 92) {
             if begin > 0 || !row.s[..i].trim().is_empty() {
                 let mut v = row.cut(begin);
-                v.s = row.s[begin..i].trim().replace("\\|", "|");
+                v.s = Cow::Owned(row.s[begin..i].trim().replace("\\|", "|"));
                 out.push(v);
             }
             begin = i + 1;
@@ -599,7 +666,7 @@ fn cells(row: &Line) -> Vec<Line> {
     }
     if !row.s[begin..].trim().is_empty() {
         let mut v = row.cut(begin);
-        v.s = v.s.trim().replace("\\|", "|");
+        v.s = Cow::Owned(v.s.trim().replace("\\|", "|"));
         out.push(v);
     }
     out

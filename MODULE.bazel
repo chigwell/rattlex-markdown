@@ -1,4 +1,4 @@
-module(name = "rattlex_markdown", version = "0.1.3")
+module(name = "rattlex_markdown", version = "0.1.4")
 
 # BEGIN rpack dependencies
 bazel_dep(name = "rattlex")

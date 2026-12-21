@@ -10,6 +10,7 @@ mod syntax;
 pub use events::Output;
 use rattlex_markdown_ast::{Document, Node, Span};
 use std::collections::HashMap;
+use std::borrow::{Cow, CowStr};
 use std::fs::{File, OpenOptions};
 use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -110,7 +111,8 @@ impl Parser {
 
     pub fn finish(mut self) -> Result<Document, String> {
         self.check_end()?;
-        self.prepare()?.complete()
+        let mut storage = String::new();
+        self.prepare(&mut storage)?.complete()
     }
 
     fn check_end(&mut self) -> Result<(), String> {
@@ -126,7 +128,7 @@ impl Parser {
         Ok(())
     }
 
-    fn prepare(self) -> Result<Engine, String> {
+    fn prepare<'a>(self, storage: &'a mut String) -> Result<Engine<'a>, String> {
         let mut lines = Vec::new();
         if let Some(mut file) = self.spool {
             file.seek(SeekFrom::Start(0))
@@ -150,15 +152,16 @@ impl Parser {
                 read_lines(self.memory.as_slice(), &mut lines)?;
                 drop(self.memory);
             } else {
-                let text = String::from_utf8(self.memory)
+                *storage = String::from_utf8(self.memory)
                     .map_err(|_| String::from("invalid line"))?;
+                let text = storage.as_str();
                 let mut offset = 0;
                 for s in text.split('\n') {
                     if offset == text.len() {
                         break;
                     }
                     lines.push(Line {
-                        s: s.to_string(),
+                        s: Cow::Borrowed(s),
                         offset,
                         virtual_spaces: 0,
                         number: lines.len() + 1,
@@ -174,7 +177,7 @@ impl Parser {
         if self.options.gfm {
             engine.doc.nodes[0].info = String::from("gfm");
         }
-        engine.blocks(0, &lines, 0)?;
+        engine.blocks(0, &lines, 0, 0)?;
         drop(lines);
         if self.options.extensions {
             engine.append_notes()?;
@@ -190,8 +193,10 @@ pub fn parse(text: &str) -> Result<Document, String> {
 }
 
 #[derive(Clone)]
-struct Line {
-    s: String,
+struct Line<'a> {
+    // In-memory lines and their container suffixes share the input. Spool
+    // reads, partially consumed tabs and table unescaping can own text.
+    s: CowStr<'a>,
     offset: usize,
     // A partially consumed tab can leave spaces in the logical line.
     // These columns represent no additional bytes in the original input.
@@ -201,18 +206,40 @@ struct Line {
     lazy: bool,
 }
 fn columns(s: &str, mut col: usize) -> usize {
-    if s.is_ascii() && !s.as_bytes().contains(&b'\t') {
-        return col + s.len();
+    // Each non-continuation UTF-8 byte starts a column. A tab needs
+    // the current column, so handle chunks containing tabs in order.
+    use core::simd::prelude::*;
+    let mut bytes = s.as_bytes();
+    while bytes.len() >= 32 {
+        let block = u8x32::from_slice(bytes);
+        if block.simd_eq(u8x32::splat(9)).to_bitmask() != 0 { break; }
+        let continuation = (block & u8x32::splat(192)).simd_eq(u8x32::splat(128));
+        col += 32 - continuation.to_bitmask().count_ones() as usize;
+        bytes = &bytes[32..];
     }
-    for c in s.chars() {
-        col += if c == '\t' { 4 - (col - 1) % 4 } else { 1 };
+    for &c in bytes {
+        if c == 9 {
+            col += 4 - (col - 1) % 4;
+        } else if c & 192 != 128 {
+            col += 1;
+        }
     }
     col
 }
-impl Line {
+impl<'a> Line<'a> {
+    fn truncate(&mut self, len: usize) {
+        match &mut self.s {
+            Cow::Borrowed(text) => *text = &text[..len],
+            Cow::Owned(text) => text.truncate(len),
+        }
+    }
+
     fn cut(&self, n: usize) -> Self {
         Self {
-            s: self.s[n..].to_string(),
+            s: match &self.s {
+                Cow::Borrowed(text) => Cow::Borrowed(&text[n..]),
+                Cow::Owned(text) => Cow::Owned(text[n..].to_string()),
+            },
             offset: self.offset + n.saturating_sub(self.virtual_spaces),
             virtual_spaces: self.virtual_spaces.saturating_sub(n),
             number: self.number,
@@ -227,7 +254,7 @@ impl Line {
         self.s.as_bytes().iter().all(|b| *b == 32 || *b == 9)
     }
 }
-fn range(lines: &[Line]) -> Span {
+fn range(lines: &[Line<'_>]) -> Span {
     if lines.is_empty() {
         return Span::synthetic();
     }
@@ -242,7 +269,7 @@ fn range(lines: &[Line]) -> Span {
         end_column: columns(&b.s, b.column),
     }
 }
-fn read_lines<R: Read>(mut r: R, lines: &mut Vec<Line>) -> Result<(), String> {
+fn read_lines<R: Read>(mut r: R, lines: &mut Vec<Line<'_>>) -> Result<(), String> {
     let mut buf = [0u8; 16384];
     let mut row = Vec::new();
     let mut cr = false;
@@ -267,7 +294,7 @@ fn read_lines<R: Read>(mut r: R, lines: &mut Vec<Line>) -> Result<(), String> {
                 let len = text.len();
                 let number = lines.len() + 1;
                 lines.push(Line {
-                    s: text,
+                    s: Cow::Owned(text),
                     number,
                     offset,
                     virtual_spaces: 0,
@@ -286,15 +313,15 @@ fn read_lines<R: Read>(mut r: R, lines: &mut Vec<Line>) -> Result<(), String> {
     Ok(())
 }
 
-struct Engine {
+struct Engine<'a> {
     doc: Document,
     options: Options,
     refs: HashMap<String, (String, String)>,
-    todo: Vec<(usize, Vec<Line>)>,
-    notes: Vec<Vec<Line>>,
+    todo: Vec<(usize, Vec<Line<'a>>)>,
+    notes: Vec<Vec<Line<'a>>>,
     note_ids: HashMap<String, usize>,
 }
-impl Engine {
+impl<'a> Engine<'a> {
     fn new(options: Options, doc: Document) -> Self {
         Self {
             options,
@@ -321,7 +348,7 @@ impl Engine {
                 if !body[0].s.is_empty() {
                     let mut n = Node::new("text");
                     n.span = range(&body);
-                    n.literal = body.into_iter().next().unwrap().s;
+                    n.literal = body.into_iter().next().unwrap().s.into_owned();
                     self.add(parent, n)?;
                 }
             } else {

@@ -48,19 +48,42 @@ pub(super) fn flanking(s: &str, begin: usize, end: usize) -> (bool, bool) {
     )
 }
 
-// Resolve delimiter runs after links. A matched pair closes off intervening
-// openers. Bracket scopes prevent emphasis crossing link boundaries.
+// Opener eligibility depends on the original runs, even after a partial
+// match. Each of '*' and '_' has six closer classes (can open, length mod 3).
+// For GFM only runs of one or two tildes can close, at equal lengths.
+fn closer_class(mark: u8, width: usize, can_open: bool) -> usize {
+    if mark == 126 {
+        return if width == 1 { 12 } else { 13 };
+    }
+    let base = if mark == 95 { 6 } else { 0 };
+    base + (if can_open { 3 } else { 0 }) + width % 3
+}
+
+// Matched pairs discard intervening openers. Failed searches advance a
+// per-class lower bound, so each opener is skipped at most once per class.
+// Store token indices, since truncation can reuse a stack slot.
 fn emphasis(source: &str, tokens: &mut [Token]) {
     let mut stack: Vec<usize> = Vec::new();
-    let mut boundaries = vec![0];
+    let mut floors = [0usize; 14];
+    let mut boundaries = Vec::new();
     for i in 0..tokens.len() {
         match tokens[i].kind {
             "link" | "image" => {
-                boundaries.push(stack.len());
+                // With no outer openers, no search state needs preserving.
+                // Saved scopes always keep a nonempty prefix on the stack.
+                if !stack.is_empty() {
+                    boundaries.push((stack.len(), floors));
+                    floors = [i + 1; 14];
+                }
                 continue;
             }
             "end" => {
-                stack.truncate(boundaries.pop().unwrap());
+                if let Some((len, outer)) = boundaries.pop() {
+                    stack.truncate(len);
+                    floors = outer;
+                } else {
+                    stack.clear();
+                }
                 continue;
             }
             "delimiter" => {}
@@ -68,9 +91,13 @@ fn emphasis(source: &str, tokens: &mut [Token]) {
         }
         let mark = byte(source, tokens[i].begin);
         let right = tokens[i].end - tokens[i].begin;
+        let class = closer_class(mark, right, tokens[i].can_open);
         while tokens[i].can_close && tokens[i].remaining != 0 {
             let mut found = None;
-            for k in (*boundaries.last().unwrap()..stack.len()).rev() {
+            for k in (0..stack.len()).rev() {
+                if stack[k] < floors[class] {
+                    break;
+                }
                 let prev = &tokens[stack[k]];
                 if byte(source, prev.begin) != mark {
                     continue;
@@ -90,6 +117,8 @@ fn emphasis(source: &str, tokens: &mut [Token]) {
                 break;
             }
             let Some(k) = found else {
+                // This run may itself be an opener for the same class.
+                floors[class] = i;
                 break;
             };
             let j = stack[k];
@@ -120,6 +149,7 @@ fn inline_target(
             return Some(target);
         }
     }
+    if refs.is_empty() { return None; }
     let mut key = &s[begin..end];
     let mut after = end + 1;
     if byte(s, after) == 91 {
@@ -137,11 +167,26 @@ fn inline_target(
     Some((url.clone(), title.clone(), after))
 }
 
+// A code span can contain many runs of other widths. Skip whole
+// vectors of backticks when searching for a matching closer.
+fn tick_run(s: &str, start: usize) -> usize {
+    use core::simd::prelude::*;
+    let bytes = s.as_bytes();
+    let mut i = start;
+    while bytes.len() - i >= 32 {
+        let v = u8x32::from_slice(&bytes[i..]);
+        let end = v.simd_ne(u8x32::splat(96)).to_bitmask();
+        if end != 0 { return i + end.trailing_zeros() as usize; }
+        i += 32;
+    }
+    run(s, i, 96)
+}
+
 pub(super) fn tick_end(s: &str, start: usize, n: usize) -> Option<usize> {
     let mut i = start;
     while let Some(p) = s[i..].find('`') {
         let j = i + p;
-        i = run(s, j, 96);
+        i = tick_run(s, j);
         if i - j == n {
             return Some(j);
         }
@@ -260,7 +305,7 @@ fn plain_link(s: &str) -> Option<(usize, String)> {
     ))
 }
 
-impl Engine {
+impl Engine<'_> {
     fn tokenize(&self, s: &str) -> Result<Vec<Token>, String> {
         let mut i = 0;
         let mut result: Vec<Token> = Vec::with_capacity((s.len() / 8 + 1).min(32));
@@ -268,7 +313,7 @@ impl Engine {
         let split_spaces = self.options.gfm || s.contains('\n');
         let mut brackets: Vec<(usize, bool)> = Vec::new();
         let mut disable_before = 0;
-        let mut misses = std::collections::HashSet::new();
+        let mut last_ticks: Option<HashMap<usize, usize>> = None;
         while i < s.len() {
             if result.len() > self.options.max_nodes.saturating_mul(4) {
                 return Err(String::from("inline token limit"));
@@ -329,10 +374,9 @@ impl Engine {
                 96 => {
                     i = run(s, start, c);
                     let width = i - start;
-                    let end = if misses.contains(&width) {
-                        None
-                    } else {
-                        tick_end(s, i, width)
+                    let end = match &last_ticks {
+                        Some(last) if last.get(&width).copied().unwrap_or(0) < i => None,
+                        _ => tick_end(s, i, width),
                     };
                     if let Some(stop) = end {
                         let normalized;
@@ -346,7 +390,19 @@ impl Engine {
                         i = stop + width;
                         Token::new("code", start, i, text)
                     } else {
-                        misses.insert(width);
+                        // After the first miss, index the remaining runs once.
+                        // A suffix of distinct widths otherwise rescans itself
+                        // for each unmatched code fence.
+                        if last_ticks.is_none() {
+                            let mut last = HashMap::new();
+                            let mut k = i;
+                            while let Some(pos) = s[k..].find('`') {
+                                let begin = k + pos;
+                                k = tick_run(s, begin);
+                                last.insert(k - begin, begin);
+                            }
+                            last_ticks = Some(last);
+                        }
                         Token::new("text", start, i, &s[start..i])
                     }
                 }
@@ -441,9 +497,14 @@ impl Engine {
                             byte(s, i),
                             10 | 92 | 38 | 96 | 42 | 95 | 126 | 91 | 33 | 93 | 60 | 36
                         )
-                        && !(split_spaces && byte(s, i) == 32)
+                        && !((self.options.gfm || (split_spaces && !brackets.is_empty())) && byte(s, i) == 32)
                     {
                         i += 1;
+                    }
+                    // Interior spaces merge into this text node anyway. Leave
+                    // the final run for the soft/hard line break rule.
+                    if byte(s, i) == 10 {
+                        while i > start + 1 && byte(s, i - 1) == 32 { i -= 1; }
                     }
                     Token::new("text", start, i, &s[start..i])
                 }
@@ -462,7 +523,7 @@ impl Engine {
         emphasis(s, &mut result);
         Ok(result)
     }
-    pub(super) fn inlines(&mut self, parent: usize, body: &[Line]) -> Result<(), String> {
+    pub(super) fn inlines(&mut self, parent: usize, body: &[Line<'_>]) -> Result<(), String> {
         let mut joined = String::new();
         let text = inline_source(body, &mut joined);
         let tokens = self.tokenize(text)?;
@@ -586,9 +647,9 @@ impl Engine {
 
 // Reuse the same delimiter resolution, reference lookup and code normalization
 // when a paragraph needs the full tokenizer but no positions or editable nodes.
-fn inline_source<'a>(body: &'a [Line], joined: &'a mut String) -> &'a str {
+fn inline_source<'a>(body: &'a [Line<'_>], joined: &'a mut String) -> &'a str {
     if body.len() == 1 {
-        body[0].s.as_str()
+        body[0].s.as_ref()
     } else {
         for (i, row) in body.iter().enumerate() {
             if i > 0 {
@@ -600,9 +661,9 @@ fn inline_source<'a>(body: &'a [Line], joined: &'a mut String) -> &'a str {
     }
 }
 
-impl Engine {
+impl Engine<'_> {
     pub(super) fn tokens_into<S: Sink>(
-        &self, body: &[Line], remaining: &mut usize, sink: &mut S,
+        &self, body: &[Line<'_>], remaining: &mut usize, sink: &mut S,
     ) -> bool {
         let mut joined = String::new();
         let text = inline_source(body, &mut joined);
