@@ -33,6 +33,9 @@ jobs:
           sha256sum -c SHA256SUMS
           tar -xzf rxmd-linux-x86_64.tar.gz ./rxmd
           mv rxmd rxmd-candidate
+          gh release download v0.1.1 -R "$repo" -p rxmd-linux-x86_64.tar.gz -D previous
+          (cd previous && sha256sum -c ../../benchmarks/results/v0.1.1/SHA256SUMS && tar -xzf rxmd-linux-x86_64.tar.gz ./rxmd)
+          mv previous/rxmd rxmd-0.1.1
       - name: Build the comparison environment
         run: |
           cp benchmarks/bench.rt target/
@@ -53,11 +56,14 @@ jobs:
           (
           set -eu
           export LC_ALL=C.UTF-8
-          export TIMEFORMAT=%3R
+          /bench/rxmd-candidate --version >> /bench/environment.txt
+          /bench/rxmd-0.1.1 --version >> /bench/environment.txt
+          sha256sum /bench/rxmd-candidate /bench/rxmd-0.1.1 >> /bench/environment.txt
           cd /tmp
           command_for() {
               case "$1" in
                 rxmd) cmd=(/bench/rxmd-candidate --unsafe) ;;
+                rxmd-0.1.1) cmd=(/bench/rxmd-0.1.1 --unsafe) ;;
                 cmark) cmd=(cmark --unsafe) ;;
                 cmark-0.31.2) cmd=(cmark-0312 --unsafe) ;;
                 MD4C) cmd=(md2html --commonmark --xhtml) ;;
@@ -68,7 +74,7 @@ jobs:
                 league-commonmark) cmd=(php -r 'require "/usr/share/php/League/CommonMark/autoload.php"; echo (new League\CommonMark\CommonMarkConverter())->convert(stream_get_contents(STDIN));') ;;
               esac
           }
-          engines=(rxmd cmark-0.31.2 cmark cmark-gfm MD4C pulldown-cmark Python-Markdown markdown-it league-commonmark)
+          engines=(rxmd rxmd-0.1.1 cmark-0.31.2 cmark cmark-gfm MD4C pulldown-cmark Python-Markdown markdown-it league-commonmark)
           measure() {
               /bench/bench make "$1" "$2" input.md
               cmark-0312 --unsafe < input.md > reference
@@ -80,11 +86,18 @@ jobs:
                   if [[ $engine == rxmd* ]]; then test "$(cat "$engine.check")" = exact; fi
                   : > "$engine.times"
               done
-              for pass in 1 2 3 4 5 6 7 8 9 10 11; do
+              for (( pass=1; pass<=21; pass++ )); do
                   for (( index=0; index<${#engines[@]}; index++ )); do
                       engine=${engines[(index + pass) % ${#engines[@]}]}
                       command_for "$engine"
-                      { time "${cmd[@]}" < input.md > /dev/null; } 2>> "$engine.times"
+                      # Bash time rounds to 1 ms. Sample its microsecond clock
+                      # around the same command without starting a timer process.
+                      start=$EPOCHREALTIME
+                      "${cmd[@]}" < input.md > /dev/null
+                      stop=$EPOCHREALTIME
+                      elapsed=$(( ${stop/./} - ${start/./} ))
+                      test "$elapsed" -gt 0
+                      printf '%d.%06d\n' "$(( elapsed / 1000000 ))" "$(( elapsed % 1000000 ))" >> "$engine.times"
                   done
               done
               for engine in "${engines[@]}"; do
@@ -93,12 +106,14 @@ jobs:
           }
           measure guide 128
           measure text 1024
-          # Larger matched workloads reduce timer quantization for native engines.
-          engines=(rxmd cmark-0.31.2 cmark cmark-gfm MD4C pulldown-cmark)
+          # Only time the native engines on the larger workloads.
+          engines=(rxmd rxmd-0.1.1 cmark-0.31.2 cmark cmark-gfm MD4C pulldown-cmark)
           measure readme 1024
           measure guide 1024
           measure text 4096
           measure text 10240
+          measure varied 1024
+          measure nested 1024
           ) > /bench/results.txt
           /bench/bench report /bench/results.txt | tee /bench/report.md
           cd /tmp

@@ -23,6 +23,30 @@ fn make(kind: &str, kib: usize, path: &str) {
             out.flush().unwrap();
             return;
         }
+        "varied" | "nested" => {
+            // Each entry has its own heading, destination and amounts of prose.
+            // The nested case exercises the general tokenizer on purpose.
+            let mut left = kib * 1024;
+            let mut id = 0usize;
+            loop {
+                id += 1;
+                let mut row = format!("### Entry {}\n\n", id);
+                if kind == "nested" {
+                    row.push_str(&format!("> See [**revision {}**](/v/{}).\n> Updated *today*.\n\n", id, id));
+                    row.push_str("- one **strong and *nested* sample**\n- two &amp; three\n\n");
+                } else {
+                    row.push_str(&format!("See [revision {}](/v/{}) for **changes**. ", id, id));
+                    row.push_str(&"Verify the result. ".repeat(id % 9));
+                    row.push_str("Résumé *ready*. 日本語.\n\n");
+                }
+                if row.len() > left { break; }
+                out.write_all(row.as_bytes()).unwrap();
+                left -= row.len();
+            }
+            out.write_all(&vec![10u8; left]).unwrap();
+            out.flush().unwrap();
+            return;
+        }
         "guide" => {
             unit.push_str("## Working with text\n\n");
             for _ in 0..6 {
@@ -35,7 +59,7 @@ fn make(kind: &str, kib: usize, path: &str) {
                 unit.push_str("Plain text for a large input document, one paragraph per block. ");
             }
         }
-        _ => panic!("expected readme, guide or text"),
+        _ => panic!("unknown benchmark input"),
     }
     let padding = "abcdefghijklmnopqrstuvwxyz";
     while unit.len() < 1022 {
@@ -95,15 +119,18 @@ fn report(path: &str) {
         let rss = number(fields.next().unwrap());
         let mut samples = Vec::new();
         for value in fields {
-            let (seconds, millis) = value.split_once('.').unwrap();
-            assert_eq!(millis.len(), 3);
-            samples.push(number(seconds) * 1000 + number(millis));
+            let (seconds, fraction) = value.split_once('.').unwrap();
+            // Retain support for the millisecond samples from earlier releases.
+            assert!(fraction.len() == 3 || fraction.len() == 6);
+            let scale = if fraction.len() == 3 { 1000 } else { 1 };
+            samples.push(number(seconds) * 1_000_000 + number(fraction) * scale);
         }
         assert!(samples.len() >= 3 && samples.len() % 2 == 1);
         samples.sort_unstable();
-        let ms = samples[samples.len() / 2];
-        assert!(ms > 0);
-        let tenths = (kib * 10000 + ms * 512) / (1024 * ms);
+        let us = samples[samples.len() / 2];
+        assert!(us > 0);
+        let tenths = (kib * 10_000_000 + us * 512) / (1024 * us);
+        let ms = format!("{}.{}{}{}", us / 1000, us / 100 % 10, us / 10 % 10, us % 10);
         println!("| {} | {} | {} | {} | {} | {} | {}.{} | {} |", kind, kib, engine, status,
             samples.len(), ms, tenths / 10, tenths % 10, rss);
     }
