@@ -34,7 +34,9 @@ jobs:
           rpack check
           rpack install --locked
       - name: Run Rattlex tests
-        run: bazel run --jobs=3 --lockfile_mode=error //tests:suite
+        run: |
+          bazel run --jobs=3 --lockfile_mode=error //tests:suite
+          bazel run --jobs=3 --lockfile_mode=error //tests:stress
       - name: Compare every CommonMark example and stream partition
         working-directory: package/integration
         run: |

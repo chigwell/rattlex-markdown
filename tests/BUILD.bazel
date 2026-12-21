@@ -7,3 +7,11 @@ rattlex_binary(
     proved = False,
     deps = ["//:rattlex_markdown", "@rattlex//library/std", "@rattlex_markdown_ast//:rattlex_markdown_ast"],
 )
+
+rattlex_binary(
+    name = "stress",
+    root = "stress.rt",
+    srcs = ["stress.rt"],
+    proved = False,
+    deps = ["//:rattlex_markdown", "@rattlex//library/std", "@rattlex_markdown_ast//:rattlex_markdown_ast"],
+)

@@ -8,6 +8,21 @@ fn make(kind: &str, kib: usize, path: &str) {
     let mut out = BufWriter::new(File::create(path).unwrap());
     let mut unit = String::new();
     match kind {
+        "readme" => {
+            // Only repeat complete documents. Fill the final partial copy
+            // with blank lines so all links and code fences remain intact.
+            let mut doc = fs::read_to_string("/bench/readme.md").unwrap();
+            doc.push_str("\n\n");
+            let mut remaining = kib * 1024;
+            assert!(remaining >= doc.len());
+            while remaining >= doc.len() {
+                out.write_all(doc.as_bytes()).unwrap();
+                remaining -= doc.len();
+            }
+            out.write_all(&vec![10u8; remaining]).unwrap();
+            out.flush().unwrap();
+            return;
+        }
         "guide" => {
             unit.push_str("## Working with text\n\n");
             for _ in 0..6 {
@@ -20,7 +35,7 @@ fn make(kind: &str, kib: usize, path: &str) {
                 unit.push_str("Plain text for a large input document, one paragraph per block. ");
             }
         }
-        _ => panic!("expected guide or text"),
+        _ => panic!("expected readme, guide or text"),
     }
     let padding = "abcdefghijklmnopqrstuvwxyz";
     while unit.len() < 1022 {

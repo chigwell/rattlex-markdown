@@ -1,0 +1,94 @@
+#![dialect(Rust)]
+//! Bounded structural regressions. Run with `bazel run //tests:stress`.
+use rattlex_markdown::{parse, Options, Parser};
+use rattlex_markdown_ast::Document;
+
+// Force spillover in the middle of a feed. The odd chunk size also splits
+// UTF-8 characters, reference labels and paragraph separators.
+fn streamed(input: &str) -> Result<Document, String> {
+    let mut options = Options::default();
+    options.spool_threshold = 4096;
+    assert!(input.len() > options.spool_threshold);
+    let mut parser = Parser::new(options);
+    for chunk in input.as_bytes().chunks(257) {
+        parser.feed(chunk)?;
+    }
+    parser.finish()
+}
+
+fn checked(name: &str, input: &str) -> Document {
+    let doc = parse(input).unwrap();
+    doc.validate().unwrap();
+    // Avoid formatting an entire large AST on failure.
+    assert!(streamed(input).unwrap() == doc, "stream mismatch in {}", name);
+    println!("{}: {} bytes, {} nodes", name, input.len(), doc.nodes.len());
+    doc
+}
+
+fn short_paragraphs() {
+    let count = 8192;
+    let doc = checked("short paragraphs", &"x\n\n".repeat(count));
+    assert_eq!(doc.nodes.len(), 2 * count + 1);
+    assert_eq!(doc.nodes[0].children.len(), count);
+    for (i, &id) in doc.nodes[0].children.iter().enumerate() {
+        let p = &doc.nodes[id];
+        assert_eq!(p.kind, "paragraph");
+        assert_eq!(p.span.start_line, i * 2 + 1);
+        assert_eq!(p.span.start_byte, i * 3);
+        assert_eq!(p.children.len(), 1);
+        assert_eq!(doc.nodes[p.children[0]].literal, "x");
+    }
+}
+
+fn late_references() {
+    let count = 1024;
+    let mut input = String::new();
+    for i in 0..count {
+        input.push_str(&format!("[β][KEY-{}]\n\n", i));
+    }
+    for i in (0..count).rev() {
+        input.push_str(&format!("[key-{}]: /item/{}\n", i, i));
+    }
+    let doc = checked("late references", &input);
+    assert_eq!(doc.nodes[0].children.len(), count);
+    for (i, &id) in doc.nodes[0].children.iter().enumerate() {
+        let p = &doc.nodes[id];
+        assert_eq!(p.children.len(), 1);
+        let link = &doc.nodes[p.children[0]];
+        assert_eq!(link.kind, "link");
+        assert_eq!(link.url, format!("/item/{}", i));
+        assert_eq!(link.children.len(), 1);
+        assert_eq!(doc.nodes[link.children[0]].literal, "β");
+    }
+}
+
+fn literal_paragraph(name: &str, input: &str) {
+    let doc = checked(name, input);
+    assert_eq!(doc.nodes[0].children.len(), 1);
+    let p = &doc.nodes[doc.nodes[0].children[0]];
+    assert_eq!(p.kind, "paragraph");
+    assert_eq!(p.span.end_byte, input.len());
+    let mut text = String::new();
+    for &id in &p.children {
+        let node = &doc.nodes[id];
+        assert_eq!(node.kind, "text");
+        text.push_str(&node.literal);
+    }
+    assert!(text == input);
+}
+
+fn main() {
+    short_paragraphs();
+    late_references();
+    literal_paragraph("unmatched delimiters", &format!("{}end", "*x ".repeat(4096)));
+    literal_paragraph("unmatched brackets", &format!("{}end", "[".repeat(8192)));
+    literal_paragraph("long paragraph", &"abcdefgh".repeat(131072));
+
+    // Matched runs consume two markers per strong node, well over max_depth.
+    let run = "*".repeat(4096);
+    let input = format!("{}x{}", run, run);
+    for result in [parse(&input), streamed(&input)] {
+        assert!(matches!(result, Err(e) if e.contains("depth limit")));
+    }
+    println!("nested strong: depth limit enforced");
+}
