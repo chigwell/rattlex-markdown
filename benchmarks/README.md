@@ -1,5 +1,30 @@
 # Markdown CLI benchmarks
 
+## rxmd 0.1.0 on native Linux x86-64
+
+The [release measurement](https://github.com/chigwell/rattlex-markdown/actions/runs/50829866578) used the [published archive](https://github.com/chigwell/rattlex-markdown-cli/releases/tag/v0.1.0) on an Intel Xeon 6975P-C. Its [SHA-256](results/v0.1.0/SHA256SUMS) matches the archive from [CLI CI](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50828787935). Docker limited the job to one CPU and 4 GiB of memory. The output check saved a complete copy and compared it against cmark 0.31.2. After that check, eleven fresh processes per engine and workload read stdin and wrote to `/dev/null` with a rotating starting order. Medians include startup. The timer resolution was 1 ms.
+
+| Input | rxmd ms | cmark ms | rxmd MiB/s | cmark MiB/s | rxmd peak KiB | cmark peak KiB | rxmd spool MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Guide 128 KiB | 4 | 3 | 31.3 | 41.7 | 5,028 | 3,084 | 0 |
+| Guide 1 MiB | 23 | 17 | 43.5 | 58.8 | 26,452 | 15,220 | 0 |
+| Repeated README 1 MiB | 13 | 8 | 76.9 | 125.0 | 13,552 | 6,904 | 0 |
+| Text 1 MiB | 2 | 3 | 500.0 | 333.3 | 3,876 | 4,088 | 0 |
+| Text 4 MiB | 6 | 10 | 666.7 | 400.0 | 12,552 | 12,188 | 0 |
+| Text 10 MiB | 21 | 27 | 476.2 | 370.4 | 35,592 | 28,256 | 10 |
+
+The prose scanner handles one-line ASCII paragraphs separated by blank lines. A possible Markdown construct falls back to the full parser. A document over 8 MiB uses a private spool equal to its input length. The table shows logical file sizes. Physical disk traffic depends on the filesystem and page cache. Every rxmd output matched. The README case repeats the [actual project README at the tested revision](https://github.com/chigwell/rattlex-markdown/blob/81fed77fa84c6ae8b98ebbea83802bd45b06e5c9/README.md), padding the remainder with blank lines. The guide mixes headings, links, code, emphasis and Unicode.
+
+- See the [Rattlex-generated report](results/v0.1.0/report.md), [individual measurements](results/v0.1.0/results.txt) and [machine and package versions](results/v0.1.0/environment.txt). The raw report includes three nonmatching results for diagnostics. Python-Markdown omitted the final LF twice, and MD4C differed on the README. Exclude those rows from speed comparisons.
+- The [stress log](results/v0.1.0/stress.txt) records KiB, elapsed seconds including file output, maximum RSS in KiB and byte comparison. All six sizes matched. At the 512 MiB default input cap, one pass used 1,325,516 KiB and took 1.18 s. This test does not establish a bound for documents with denser markup.
+- A [previous run](https://github.com/chigwell/rattlex-markdown/actions/runs/50829197508) used the same inputs, a different AMD host and the older spooling code. See [report](results/pre-spool/report.md) and [samples](results/pre-spool/results.txt). Hardware differences preclude attributing the entire change to the scanner.
+
+The [workflow at the tested revision](https://github.com/chigwell/rattlex-markdown/blob/81fed77fa84c6ae8b98ebbea83802bd45b06e5c9/.github/workflows/benchmark.yml) contains all commands. The [comparison image](Dockerfile) builds the pinned upstream cmark and MD4C sources in Release mode. The reference uses `cmark-0312 --unsafe`, rxmd uses `--unsafe` and MD4C uses `--commonmark --xhtml`. Extensions are off. To repeat on main while the build artifact is available, use the following command. The README input tracks the checkout. Use the linked revision for identical bytes.
+
+```sh
+gh workflow run benchmark.yml -R chigwell/rattlex-markdown --ref main -f run=50828787935
+```
+
 ## In-memory SIMD scan
 
 [Run 50826610023](https://github.com/chigwell/rattlex-markdown/actions/runs/50826610023) used an [rxmd build with the vectorized prose scanner](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50826329789) on an AMD EPYC 7763 with a single CPU quota and 4 GiB of memory. Here are the medians over five launches and peak RSS on the untimed output checks. Every rxmd byte matched cmark 0.30.2 on these workloads.

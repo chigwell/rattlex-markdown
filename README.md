@@ -2,7 +2,9 @@
 
 Parse UTF-8 Markdown into an editable [document tree](https://github.com/chigwell/rattlex-markdown-ast) in Rattlex. Use [rxmd](https://github.com/chigwell/rattlex-markdown-cli) to convert files or stdin to HTML and versioned JSON.
 
-**CommonMark 0.31.2 — 652/652 examples** in local runtime tests. The [integration suite](integration/main.rt) compares the exact UTF-8 bytes of each HTML fragment. This checks the published examples, not every possible input. This is an experimental 0.x build without a full proof.
+**CommonMark 0.31.2 — 652/652 examples** in [library CI](https://github.com/chigwell/rattlex-markdown/actions/runs/50828461227) and [CLI CI](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50828787935). The [integration suite](integration/main.rt) compares the exact UTF-8 bytes of each HTML fragment in trusted-input mode. This 0.x runtime preview has partial [formal verification](VERIFICATION.md).
+
+[Download rxmd for Linux x86-64 with AVX2](https://github.com/chigwell/rattlex-markdown-cli/releases/tag/v0.1.0) or install the libraries below. The CLI defaults to escaped HTML and filtered links. Use `--unsafe` only with trusted Markdown.
 
 ## Use the library
 
@@ -30,6 +32,8 @@ fn main() {
 
 For a single string use `rattlex_markdown::parse(text)`. A parser accepts arbitrary byte boundaries, including splits in CRLF and multibyte scalars. Invalid UTF-8 is an error at the first offending sequence. A failed parser cannot resume. Output waits until all link definitions are known.
 
+Source byte offsets are zero-based with an exclusive end. Lines and columns start at one. Columns count Unicode scalar values, with tab stops every four columns. CRLF occupies two bytes and counts as a single line ending. Generated nodes have all-zero spans.
+
 ## Limits and extensions
 
 The default input limit is 512 MiB, with a threshold of 8 MiB for switching to a private, immediately unlinked temporary file. The parser validates incoming chunks, then resolves blocks and inline syntax at EOF. Lines, references and tree nodes still need memory proportional to the document. Adjust `max_bytes`, `spool_threshold`, `max_nodes` (2 million by default) and `max_depth` (128 by default, block recursion capped at 256). These are logical limits. They cannot guarantee a specific peak RSS.
@@ -47,6 +51,7 @@ The checkout should be next to `rattlex/` (the release tree). Use rpack 0.2.0 an
 ```sh
 rpack check
 bazel run //tests:suite
+bazel run //tests:stress
 cd integration
 rpack check
 curl -fsSL https://spec.commonmark.org/0.31.2/spec.json -o spec.json
@@ -64,19 +69,24 @@ The suite checks all 652 IDs and compares complete trees after feeding one byte 
 
 ## Native CLI performance
 
-For 4 MiB of plain ASCII paragraphs, rxmd took **10 ms** and cmark took **20 ms**. On the mixed 1 MiB guide, cmark finished in **30 ms** and rxmd took **41 ms**. Five fresh processes ran per input in a [Linux x86-64 comparison](https://github.com/chigwell/rattlex-markdown/actions/runs/50826610023) on one AMD EPYC 7763 CPU. Each median includes startup, stdin, parsing, rendering and stdout. The clock resolution was 1 ms.
+The [rxmd 0.1.0 Linux archive](https://github.com/chigwell/rattlex-markdown-cli/releases/tag/v0.1.0) rendered 4 MiB of simple ASCII paragraphs in **6 ms** against **10 ms** for cmark 0.31.2. The 10 MiB input went through a temporary file and finished in **21 ms** against **27 ms**. On the 1 MiB README workload, cmark finished in **8 ms** and rxmd in **13 ms**. The two programs emitted identical HTML on all six inputs.
 
-| CLI | Mixed 128 KiB | Mixed 1 MiB | Text 1 MiB | Text 4 MiB | Text 10 MiB |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| rxmd | 7 ms | 41 ms | 4 ms | 10 ms | 73 ms |
-| cmark | 5 ms | 30 ms | 6 ms | 20 ms | 51 ms |
-| cmark-gfm | 5 ms | 35 ms | 6 ms | 20 ms | 50 ms |
-| pulldown-cmark | 3 ms | 15 ms | 5 ms | 13 ms | 29 ms |
-| markdown-it | 303 ms | — | 186 ms | — | — |
-| league/commonmark | 167 ms | — | 78 ms | — | — |
-| Python-Markdown¹ | 201 ms | — | 313 ms | — | — |
+[GitHub Actions run 50829866578](https://github.com/chigwell/rattlex-markdown/actions/runs/50829866578) used an Intel Xeon 6975P-C runner with a one-CPU quota and 4 GiB of memory. Each median includes process startup, stdin, parsing, rendering and stdout. Eleven processes ran per input with rotated order and a 1 ms clock resolution. Only byte-identical conversions are shown.
 
-¹ Python-Markdown omitted the final newline. The other measured outputs matched cmark. Dashes indicate unmeasured combinations. The [tested CLI](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50826329789) optimized in-memory prose. The 10 MiB case crossed its 8 MiB spill threshold. A separate stress run under emulation matched cmark on 200 MiB of prose using 635,044 KiB peak RSS. See [raw samples, versions, memory, throughput and reproduction instructions](benchmarks/).
+| CLI | Guide 128 KiB | Guide 1 MiB | README 1 MiB | Text 1 MiB | Text 4 MiB | Text 10 MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| rxmd 0.1.0 | 4 ms | 23 ms | 13 ms | 2 ms | 6 ms | 21 ms |
+| cmark 0.31.2 | 3 ms | 17 ms | 8 ms | 3 ms | 10 ms | 27 ms |
+| cmark 0.30.2 | 3 ms | 18 ms | 8 ms | 3 ms | 11 ms | 28 ms |
+| cmark-gfm | 3 ms | 20 ms | 8 ms | 3 ms | 11 ms | 28 ms |
+| MD4C 0.6.0 | 1 ms | 6 ms | different | 2 ms | 8 ms | 19 ms |
+| pulldown-cmark | 2 ms | 9 ms | 5 ms | 3 ms | 7 ms | 17 ms |
+| markdown-it | 181 ms | — | — | 115 ms | — | — |
+| league/commonmark | 110 ms | — | — | 59 ms | — | — |
+
+The dashes indicate unmeasured combinations. Python-Markdown took 131 ms for the 128 KiB guide and 205 ms for 1 MiB of text. Both outputs omitted a final newline. MD4C produced different README bytes.
+
+The largest stress case matched cmark on **512 MiB** of prose, the default input limit, with **1,325,516 KiB** peak RSS. See [versions, throughput, memory, raw samples and reproduction instructions](benchmarks/).
 
 ## Extension coverage
 
