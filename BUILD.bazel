@@ -1,0 +1,12 @@
+load("@rattlex//bazel:rules.bzl", "rattlex_library")
+
+rattlex_library(
+    name = "rattlex_markdown",
+    proved = False,
+    deps = [
+        "@rattlex//library/std",
+        "@rattlex_markdown_ast//:rattlex_markdown_ast",
+        "@rattlex_unicode//:rattlex_unicode",
+        "@rattlex_html_entities//:rattlex_html_entities",
+    ],
+)

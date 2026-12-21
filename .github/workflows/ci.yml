@@ -1,0 +1,47 @@
+name: Package checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: package
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: package
+          persist-credentials: false
+      - name: Install Rattlex v0.0.1, Bazel 9.3.1 and rpack 0.2.0
+        run: |
+          mkdir -p target/bin
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/chigwell/rattlex/8b549ae781ceede2249e729fcba9754df195aed8/install.sh -o target/install.sh
+          echo '6dbc0f9dccc44f07abab194affe930c13d9176877fd33539cc5dcbc1bc4f2bb0  target/install.sh' | sha256sum -c -
+          bash target/install.sh v0.0.1 ../rattlex
+          echo 'eae7acffa5e68aac0e41e871648b6c9ddf28dd1fd63d9f9e5f865674a53782d0  ../rattlex/rattlex/build/rattlex' | sha256sum -c -
+          version=$(cat .bazelversion)
+          curl -fsSL --retry 3 "https://releases.bazel.build/$version/release/bazel-$version-linux-x86_64" -o target/bin/bazel
+          echo '7f775b54bbec487efaf0f49ccda1d2ed02cd34f582edfdd6aeeec76e39ef585c  target/bin/bazel' | sha256sum -c -
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/chigwell/rpack/9eb9ee07193a2e1e669cddfc9551e422117c75e9/src/rattle_pack/cli.py -o target/bin/rpack
+          echo '664ca61b8e18b760177c70690f7f3c301850eaecc6c7272e0d34bdd3654ef44b  target/bin/rpack' | sha256sum -c -
+          chmod +x target/bin/bazel target/bin/rpack
+          echo "$PWD/target/bin" >> "$GITHUB_PATH"
+      - name: Check locked dependency graph
+        run: |
+          rpack check
+          rpack install --locked
+      - name: Run Rattlex tests
+        run: bazel run --jobs=3 --lockfile_mode=error //tests:suite
+      - name: Compare every CommonMark example and stream partition
+        working-directory: package/integration
+        run: |
+          rpack check
+          rpack install --locked
+          curl -fsSL --retry 3 https://spec.commonmark.org/0.31.2/spec.json -o ../target/spec.json
+          echo "d431b29d97b6f73e69d547109cf5081578fac931e72afe95639ebe766c1b2a20  ../target/spec.json" | sha256sum -c -
+          bazel run --jobs=3 --lockfile_mode=error //:commonmark -- "$PWD/../target/spec.json" chunks
+      - name: Verify parser decisions
+        run: bazel build --jobs=2 --lockfile_mode=error //verify:all

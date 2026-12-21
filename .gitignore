@@ -1,0 +1,4 @@
+target/
+bazel-*
+.DS_Store
+integration/spec.json

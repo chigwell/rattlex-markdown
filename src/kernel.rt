@@ -1,0 +1,27 @@
+#![dialect(Rattlex)]
+
+// CommonMark 6.2. Mirror the arguments to test a right-flanking run.
+#[inline]
+#[total]
+pub fn left_flanking(lw:bool, lp:bool, rw:bool, rp:bool) -> bool
+    ensures { result ≡ (not rw && (not rp || lw || lp)) }
+{
+    !rw && (!rp || lw || lp)
+}
+
+#[inline]
+#[total]
+pub fn emphasis_opener(left:bool, right:bool, punctuation:bool, underscore:bool) -> bool
+    ensures { result ≡ (left && (not underscore || not right || punctuation)) }
+{
+    left && (!underscore || !right || punctuation)
+}
+
+#[inline]
+#[total]
+pub fn admission(used:usize, incoming:usize, maximum:usize) -> bool
+    ensures { result ≡ leb (used + incoming) maximum }
+{
+    if used > maximum { return false; }
+    incoming <= maximum - used
+}

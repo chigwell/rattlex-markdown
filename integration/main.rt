@@ -1,0 +1,46 @@
+#![dialect(Rust)]
+use rattlex_markdown::{Options, Parser};
+fn main() {
+    let file = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "spec.json".to_string());
+    let data = std::fs::read_to_string(file).unwrap();
+    let spec = rattle_json::loads(&data).unwrap();
+    let cases = spec.as_array().unwrap();
+    assert_eq!(cases.len(), 652);
+    let mut passed = 0;
+    for (index, test) in cases.iter().enumerate() {
+        let id = test.get("example").unwrap().as_u64().unwrap() as usize;
+        assert_eq!(index + 1, id);
+        let input = test.get("markdown").unwrap().as_str().unwrap();
+        let expected = test.get("html").unwrap().as_str().unwrap();
+        let doc = rattlex_markdown::parse(input).unwrap();
+        let actual = rattlex_markdown_html::render(&doc, false);
+        if actual == expected {
+            passed += 1;
+        } else {
+            let pos = actual
+                .bytes()
+                .zip(expected.bytes())
+                .take_while(|(a, b)| a == b)
+                .count();
+            println!(
+                "{} @{} {:?} => {:?} expected {:?}",
+                id, pos, input, actual, expected
+            );
+        }
+        if std::env::args().nth(2).is_some() {
+            let mut opts = Options::default();
+            opts.spool_threshold = 0;
+            let mut stream = Parser::new(opts);
+            for piece in input.as_bytes().chunks(1) {
+                stream.feed(piece).unwrap();
+            }
+            assert_eq!(stream.finish().unwrap(), doc);
+        }
+    }
+    println!("{}/652", passed);
+    if passed != 652 {
+        std::process::exit(1);
+    }
+}

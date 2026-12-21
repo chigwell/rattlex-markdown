@@ -1,0 +1,470 @@
+use super::*;
+use crate::syntax::*;
+use rattlex_html_entities::decode_one;
+use rattlex_unicode::{is_punctuation, is_whitespace};
+
+struct Token {
+    kind: &'static str,
+    text: String,
+    begin: usize,
+    end: usize,
+    url: String,
+    title: String,
+    can_open: bool,
+    can_close: bool,
+    opens: Vec<(usize, usize)>,
+    closes: usize,
+}
+impl Token {
+    fn new(kind: &'static str, begin: usize, end: usize, text: &str) -> Self {
+        Self {
+            kind,
+            begin,
+            end,
+            text: text.to_string(),
+            url: String::new(),
+            title: String::new(),
+            can_open: false,
+            can_close: false,
+            opens: Vec::new(),
+            closes: 0,
+        }
+    }
+}
+fn flanking(s: &str, begin: usize, end: usize) -> (bool, bool) {
+    let left = s[..begin].chars().next_back().unwrap_or(' ');
+    let right = s[end..].chars().next().unwrap_or(' ');
+    let (lw, rw) = (is_whitespace(left), is_whitespace(right));
+    let (lp, rp) = (is_punctuation(left), is_punctuation(right));
+    let a = kernel::left_flanking(lw,lp,rw,rp);
+    let b = kernel::left_flanking(rw,rp,lw,lp);
+    let underscore=byte(s,begin)==95;
+    (kernel::emphasis_opener(a,b,lp,underscore),kernel::emphasis_opener(b,a,rp,underscore))
+}
+
+// Resolve delimiter runs after links. A matched pair closes off intervening
+// openers. Bracket scopes prevent emphasis crossing link boundaries.
+fn emphasis(tokens: &mut [Token]) {
+    let mut stack: Vec<usize> = Vec::new();
+    let mut boundaries = vec![0];
+    for i in 0..tokens.len() {
+        match tokens[i].kind {
+            "link" | "image" => {
+                boundaries.push(stack.len());
+                continue;
+            }
+            "end" => {
+                stack.truncate(boundaries.pop().unwrap());
+                continue;
+            }
+            "delimiter" => {}
+            _ => continue,
+        }
+        let mark = byte(&tokens[i].text, 0);
+        let right = tokens[i].end - tokens[i].begin;
+        while tokens[i].can_close && !tokens[i].text.is_empty() {
+            let mut found = None;
+            for k in (*boundaries.last().unwrap()..stack.len()).rev() {
+                let prev = &tokens[stack[k]];
+                if byte(&prev.text, 0) != mark {
+                    continue;
+                }
+                let left = prev.end - prev.begin;
+                if mark == 126 && left != right {
+                    continue;
+                }
+                if mark != 126
+                    && (prev.can_close || tokens[i].can_open)
+                    && (left + right) % 3 == 0
+                    && (left % 3 != 0 || right % 3 != 0)
+                {
+                    continue;
+                }
+                found = Some(k);
+                break;
+            }
+            let Some(k) = found else {
+                break;
+            };
+            let j = stack[k];
+            let width = if tokens[j].text.len() >= 2 && tokens[i].text.len() >= 2 {
+                2
+            } else {
+                1
+            };
+            let a = tokens[j].text.len() - width;
+            let b = tokens[i].text.len() - width;
+            tokens[j].text.truncate(a);
+            tokens[i].text.truncate(b);
+            tokens[j].opens.push((width, i));
+            tokens[i].closes += 1;
+            stack.truncate(if a == 0 { k } else { k + 1 });
+        }
+        if tokens[i].can_open && !tokens[i].text.is_empty() {
+            stack.push(i);
+        }
+    }
+}
+fn inline_target(
+    s: &str,
+    begin: usize,
+    end: usize,
+    refs: &HashMap<String, (String, String)>,
+) -> Option<(String, String, usize)> {
+    if byte(s, end + 1) == 40 {
+        if let Some(target) = link(s, end + 1) {
+            return Some(target);
+        }
+    }
+    let mut key = &s[begin..end];
+    let mut after = end + 1;
+    if byte(s, after) == 91 {
+        if let Some(last) = bracket(s, after) {
+            if last > after + 1 {
+                key = &s[after + 1..last];
+            }
+            after = last + 1;
+        }
+    }
+    if key.len() > 3996 {
+        return None;
+    }
+    let (url, title) = refs.get(&label(key))?;
+    Some((url.clone(), title.clone(), after))
+}
+
+fn tick_end(s: &str, start: usize, n: usize) -> Option<usize> {
+    let mut i = start;
+    while let Some(p) = s[i..].find('`') {
+        let j = i + p;
+        i = run(s, j, 96);
+        if i - j == n {
+            return Some(j);
+        }
+    }
+    None
+}
+fn plain_link(s: &str) -> Option<(usize, String)> {
+    let lower = s.get(..8).unwrap_or("").to_ascii_lowercase();
+    let www = s.starts_with("www.");
+    if !www
+        && !lower.starts_with("http://")
+        && !lower.starts_with("https://")
+        && !lower.starts_with("ftp://")
+    {
+        return None;
+    }
+    let mut t = s.split(|c: char| c.is_whitespace() || c == '<').next()?;
+    t = t.trim_end_matches(['.', ',', ':', ';', '!', '?', '*', '_', '~']);
+    let mut right = t.matches(')').count();
+    let left = t.matches('(').count();
+    while t.ends_with(')') && right > left {
+        t = &t[..t.len() - 1];
+        right -= 1;
+    }
+    if !t.contains('.') || t.len() <= 4 {
+        return None;
+    }
+    Some((
+        t.len(),
+        if www {
+            format!("http://{}", t)
+        } else {
+            t.to_string()
+        },
+    ))
+}
+
+impl Engine {
+    fn tokenize(&self, s: &str) -> Result<Vec<Token>, String> {
+        let mut i = 0;
+        let mut result: Vec<Token> = Vec::new();
+        let mut brackets: Vec<(usize, bool)> = Vec::new();
+        let mut disable_before = 0;
+        let mut misses = std::collections::HashSet::new();
+        while i < s.len() {
+            if result.len() > self.options.max_nodes.saturating_mul(4) {
+                return Err(String::from("inline token limit"));
+            }
+            let start = i;
+            let c = byte(s, i);
+            i += 1;
+            if self.options.extensions && c == 91 && byte(s, i) == 94 {
+                if let Some(end) = bracket(s, start) {
+                    let key = label(&s[i + 1..end]);
+                    if self.note_ids.contains_key(&key) {
+                        i = end + 1;
+                        result.push(Token::new("footnote_ref", start, i, &key));
+                        continue;
+                    }
+                }
+            }
+            let t = match c {
+                10 => Token::new("softbreak", start, i, ""),
+                32 => {
+                    i = run(s, start, 32);
+                    if byte(s, i) == 10 {
+                        i += 1;
+                        Token::new(
+                            if i - start >= 3 {
+                                "linebreak"
+                            } else {
+                                "softbreak"
+                            },
+                            start,
+                            i,
+                            "",
+                        )
+                    } else {
+                        Token::new("text", start, i, &s[start..i])
+                    }
+                }
+                92 if byte(s, i) == 10 => {
+                    i += 1;
+                    Token::new("linebreak", start, i, "")
+                }
+                92 if byte(s, i).is_ascii_punctuation() => {
+                    i += 1;
+                    Token::new("text", start, i, &s[start + 1..i])
+                }
+                38 => {
+                    if let Some((x, y, n)) = decode_one(&s[start..]) {
+                        let mut v = x.to_string();
+                        if let Some(ch) = y {
+                            v.push(ch);
+                        }
+                        i = start + n;
+                        Token::new("text", start, i, &v)
+                    } else {
+                        Token::new("text", start, i, "&")
+                    }
+                }
+                96 => {
+                    i = run(s, start, c);
+                    let width = i - start;
+                    let end = if misses.contains(&width) {
+                        None
+                    } else {
+                        tick_end(s, i, width)
+                    };
+                    if let Some(stop) = end {
+                        let body = s[i..stop].replace('\n', " ");
+                        let text = if body.starts_with(' ')
+                            && body.ends_with(' ')
+                            && body.bytes().any(|b| b != 32)
+                        {
+                            &body[1..body.len() - 1]
+                        } else {
+                            body.as_str()
+                        };
+                        i = stop + width;
+                        Token::new("code", start, i, text)
+                    } else {
+                        misses.insert(width);
+                        Token::new("text", start, i, &s[start..i])
+                    }
+                }
+                42 | 95 | 126 if c != 126 || self.options.gfm => {
+                    i = run(s, start, c);
+                    let mut tok = Token::new("delimiter", start, i, &s[start..i]);
+                    if c != 126 || i - start <= 2 {
+                        let (a, b) = flanking(s, start, i);
+                        tok.can_open = a;
+                        tok.can_close = b;
+                    }
+                    tok
+                }
+                91 | 33 if c == 91 || byte(s, i) == 91 => {
+                    let image = c == 33;
+                    if image {
+                        i += 1;
+                    }
+                    brackets.push((result.len(), image));
+                    Token::new("text", start, i, &s[start..i])
+                }
+                93 => {
+                    if let Some((idx, image)) = brackets.pop() {
+                        if image || idx >= disable_before {
+                            if let Some((url, title, end)) =
+                                inline_target(s, result[idx].end, start, &self.refs)
+                            {
+                                result[idx].kind = if image { "image" } else { "link" };
+                                result[idx].url = url;
+                                result[idx].title = title;
+                                if !image {
+                                    disable_before = idx + 1;
+                                }
+                                i = end;
+                                result.push(Token::new("end", start, i, ""));
+                                continue;
+                            }
+                        }
+                    }
+                    Token::new("text", start, i, "]")
+                }
+                60 => {
+                    if let Some(stop) =
+                        s[i..].find(|x: char| x == '>' || x == '<' || x.is_ascii_whitespace())
+                    {
+                        if byte(s, i + stop) == 62 {
+                            let value = &s[i..i + stop];
+                            if let Some(url) = autolink(value) {
+                                i += stop + 1;
+                                let mut tok = Token::new("auto", start, i, value);
+                                tok.url = url;
+                                result.push(tok);
+                                continue;
+                            }
+                        }
+                    }
+                    if let Some(n) = raw(&s[start..]) {
+                        i = start + n;
+                        Token::new("html_inline", start, i, &s[start..i])
+                    } else {
+                        Token::new("text", start, i, "<")
+                    }
+                }
+                36 if self.options.extensions => {
+                    if let Some(stop) = s[i..].find('$') {
+                        i += stop + 1;
+                        Token::new("math", start, i, &s[start + 1..i - 1])
+                    } else {
+                        Token::new("text", start, i, "$")
+                    }
+                }
+                _ => {
+                    if self.options.gfm
+                        && brackets.is_empty()
+                        && (start == 0 || white(byte(s, start - 1)) || byte(s, start - 1) == 40)
+                    {
+                        if let Some((n, url)) = plain_link(&s[start..]) {
+                            i = start + n;
+                            let mut tok = Token::new("auto", start, i, &s[start..i]);
+                            tok.url = url;
+                            result.push(tok);
+                            continue;
+                        }
+                    }
+                    while i < s.len()
+                        && !matches!(
+                            byte(s, i),
+                            10 | 32 | 92 | 38 | 96 | 42 | 95 | 126 | 91 | 33 | 93 | 60 | 36
+                        )
+                    {
+                        i += 1;
+                    }
+                    Token::new("text", start, i, &s[start..i])
+                }
+            };
+            if t.kind == "text"
+                && brackets.is_empty()
+                && result.last().map(|x| x.kind == "text").unwrap_or(false)
+            {
+                let prev = result.last_mut().unwrap();
+                prev.text.push_str(&t.text);
+                prev.end = i;
+            } else {
+                result.push(t);
+            }
+        }
+        emphasis(&mut result);
+        Ok(result)
+    }
+    pub(super) fn inlines(&mut self, parent: usize, body: &[Line]) -> Result<(), String> {
+        let mut text = String::new();
+        for (i, row) in body.iter().enumerate() {
+            if i > 0 {
+                text.push('\n');
+            }
+            text.push_str(&row.s);
+        }
+        let tokens = self.tokenize(&text)?;
+        let mut parents = vec![parent];
+        let mut line = 0;
+        let mut cursor = 0;
+        let mut pos = range(&body[..1]);
+        pos.end_byte = pos.start_byte;
+        pos.end_column = pos.start_column;
+        for token in tokens {
+            pos.start_byte = pos.end_byte;
+            pos.start_column = pos.end_column;
+            pos.start_line = pos.end_line;
+            for c in text[cursor..token.end].chars() {
+                if c == '\n' {
+                    line += 1;
+                    pos.end_line = body[line].number;
+                    pos.end_column = body[line].column;
+                    pos.end_byte = body[line].offset;
+                } else {
+                    pos.end_column += if c == '\t' {
+                        4 - (pos.end_column - 1) % 4
+                    } else {
+                        1
+                    };
+                    pos.end_byte += c.len_utf8();
+                }
+            }
+            cursor = token.end;
+            let close = if token.kind == "end" { 1 } else { token.closes };
+            for _ in 0..close {
+                let id = parents.pop().unwrap();
+                let span = &mut self.doc.nodes[id].span;
+                span.end_byte = pos.end_byte;
+                span.end_line = pos.end_line;
+                span.end_column = pos.end_column;
+            }
+            if token.kind == "end" {
+                continue;
+            }
+            let id = *parents.last().unwrap();
+            if token.kind == "delimiter" {
+                if !token.text.is_empty() {
+                    let mut n = Node::new("text");
+                    n.literal = token.text;
+                    n.span = pos;
+                    self.add(id, n)?;
+                }
+                for (width, _) in token.opens.iter().rev() {
+                    let mut n = Node::new(if byte(&text, token.begin) == 126 {
+                        "strikethrough"
+                    } else if *width == 2 {
+                        "strong"
+                    } else {
+                        "emph"
+                    });
+                    n.span = pos;
+                    let node = self.add(*parents.last().unwrap(), n)?;
+                    parents.push(node);
+                }
+            } else {
+                let mut node = Node::new(if token.kind == "auto" {
+                    "link"
+                } else {
+                    token.kind
+                });
+                node.span = pos;
+                node.url = token.url;
+                node.title = token.title;
+                if token.kind == "auto" {
+                    let a = self.add(id, node)?;
+                    let mut content = Node::new("text");
+                    content.literal = token.text;
+                    content.span = pos;
+                    self.add(a, content)?;
+                } else if token.kind == "link" || token.kind == "image" {
+                    parents.push(self.add(id, node)?);
+                } else {
+                    if token.kind == "footnote_ref" {
+                        node.start = *self.note_ids.get(&token.text).unwrap();
+                    }
+                    node.literal = token.text;
+                    self.add(id, node)?;
+                }
+            }
+            if parents.len() - 1 > self.options.max_depth {
+                return Err(String::from("inline depth limit"));
+            }
+        }
+        Ok(())
+    }
+}

@@ -1,0 +1,274 @@
+#![dialect(Rust)]
+//! Incremental UTF-8 input and a two-pass CommonMark parser.
+mod blocks;
+mod extensions;
+mod inline;
+mod kernel;
+mod syntax;
+use rattlex_markdown_ast::{Document, Node, Span};
+use std::collections::HashMap;
+use std::fs::{File, OpenOptions};
+use std::io::{BufReader, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::OpenOptionsExt;
+
+#[derive(Clone, Copy)]
+pub struct Options {
+    pub max_depth: usize,
+    pub max_nodes: usize,
+    pub max_bytes: usize,
+    pub spool_threshold: usize,
+    pub gfm: bool,
+    pub extensions: bool,
+}
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            max_depth: 128,
+            max_nodes: 2_000_000,
+            max_bytes: 512 * 1024 * 1024,
+            spool_threshold: 8 * 1024 * 1024,
+            gfm: false,
+            extensions: false,
+        }
+    }
+}
+
+pub struct Parser {
+    options: Options,
+    size: usize,
+    memory: Vec<u8>,
+    spool: Option<File>,
+    validator: rattlex_unicode::Utf8Validator,
+    failed: bool,
+}
+
+fn temporary() -> Result<File, String> {
+    for n in 0..64 {
+        let path = std::env::temp_dir().join(format!("rxmd-{}-{}", std::process::id(), n));
+        if let Ok(file) = OpenOptions::new()
+            .write(true)
+            .read(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+        {
+            std::fs::remove_file(&path).map_err(|_| String::from("could not unlink spool"))?;
+            return Ok(file);
+        }
+    }
+    Err(String::from("cannot create private spool file"))
+}
+
+impl Parser {
+    pub fn new(options: Options) -> Self {
+        Self {
+            options,
+            size: 0,
+            memory: Vec::new(),
+            spool: None,
+            validator: rattlex_unicode::Utf8Validator::new(),
+            failed: false,
+        }
+    }
+
+    pub fn feed(&mut self, bytes: &[u8]) -> Result<(), String> {
+        if self.failed {
+            return Err(String::from("parser already failed"));
+        }
+        self.failed = true;
+        if !kernel::admission(self.size,bytes.len(),self.options.max_bytes) {
+            return Err(String::from("input byte limit"));
+        }
+        self.validator
+            .feed(bytes)
+            .map_err(|i| format!("invalid UTF-8 at byte {}", i))?;
+        self.size += bytes.len();
+        if self.spool.is_none() && self.size > self.options.spool_threshold {
+            let mut file = temporary()?;
+            file.write_all(&self.memory)
+                .map_err(|_| String::from("spool write failed"))?;
+            self.memory = Vec::new();
+            self.spool = Some(file);
+        }
+        if let Some(file) = &mut self.spool {
+            file.write_all(bytes)
+                .map_err(|_| String::from("spool write failed"))?;
+        } else {
+            self.memory.extend_from_slice(bytes);
+        }
+        self.failed = false;
+        Ok(())
+    }
+
+    pub fn finish(mut self) -> Result<Document, String> {
+        if self.failed {
+            return Err(String::from("parser already failed"));
+        }
+        self.validator
+            .finish()
+            .map_err(|i| format!("incomplete UTF-8 at byte {}", i))?;
+        if self.options.max_nodes == 0 {
+            return Err(String::from("node limit"));
+        }
+        let mut lines = Vec::new();
+        if let Some(mut file) = self.spool {
+            file.seek(SeekFrom::Start(0))
+                .map_err(|_| String::from("spool seek failed"))?;
+            read_lines(BufReader::new(file), &mut lines)?;
+        } else {
+            read_lines(self.memory.as_slice(), &mut lines)?;
+            drop(self.memory);
+        }
+        let mut engine = Engine {
+            options: self.options,
+            doc: Document::new(),
+            refs: HashMap::new(),
+            todo: Vec::new(),
+            notes: Vec::new(),
+            note_ids: HashMap::new(),
+        };
+        engine.doc.nodes[0].span = range(&lines);
+        if self.options.gfm {
+            engine.doc.nodes[0].info = String::from("gfm");
+        }
+        engine.blocks(0, &lines, 0)?;
+        drop(lines);
+        if self.options.extensions {
+            engine.append_notes()?;
+        }
+        let jobs = std::mem::take(&mut engine.todo);
+        for (parent, body) in jobs {
+            // A single literal line needs no delimiter stack or label lookup.
+            if body.len()==1 && !self.options.gfm && !self.options.extensions &&
+                !body[0].s.bytes().any(|c|matches!(c,92|38|96|42|95|91|60)) {
+                if !body[0].s.is_empty() {
+                    let mut n=Node::new("text");
+                    n.span=range(&body);
+                    n.literal=body.into_iter().next().unwrap().s;
+                    engine.add(parent,n)?;
+                }
+            } else {
+                engine.inlines(parent, &body)?;
+            }
+        }
+        if self.options.extensions {
+            engine.navigation()?;
+        }
+        Ok(engine.doc)
+    }
+}
+
+pub fn parse(text: &str) -> Result<Document, String> {
+    let mut p = Parser::new(Options::default());
+    p.feed(text.as_bytes())?;
+    p.finish()
+}
+
+#[derive(Clone)]
+struct Line {
+    s: String,
+    offset: usize,
+    number: usize,
+    column: usize,
+    lazy: bool,
+}
+fn columns(s: &str, mut col: usize) -> usize {
+    for c in s.chars() {
+        col += if c == '\t' { 4 - (col - 1) % 4 } else { 1 };
+    }
+    col
+}
+impl Line {
+    fn cut(&self, n: usize) -> Self {
+        Self {
+            s: self.s[n..].to_string(),
+            offset: self.offset + n,
+            number: self.number,
+            column: columns(&self.s[..n], self.column),
+            lazy: self.lazy,
+        }
+    }
+    fn trim(&self) -> Self {
+        self.cut(self.s.len() - self.s.trim_start_matches([' ', '\t']).len())
+    }
+    fn blank(&self) -> bool {
+        self.s.as_bytes().iter().all(|b| *b == 32 || *b == 9)
+    }
+}
+fn range(lines: &[Line]) -> Span {
+    if lines.is_empty() {
+        return Span::synthetic();
+    }
+    let a = &lines[0];
+    let b = &lines[lines.len() - 1];
+    Span {
+        start_byte: a.offset,
+        end_byte: b.offset + b.s.len(),
+        start_line: a.number,
+        start_column: a.column,
+        end_line: b.number,
+        end_column: columns(&b.s, b.column),
+    }
+}
+fn read_lines<R: Read>(mut r: R, lines: &mut Vec<Line>) -> Result<(), String> {
+    let mut buf = [0u8; 16384];
+    let mut row = Vec::new();
+    let mut cr = false;
+    let mut offset = 0;
+    loop {
+        let n = r
+            .read(&mut buf)
+            .map_err(|_| String::from("spool read failed"))?;
+        if n == 0 && row.is_empty() {
+            break;
+        }
+        for &b in if n == 0 { &b"\n"[..] } else { &buf[..n] } {
+            if cr && b == 10 {
+                offset += 1;
+                cr = false;
+                continue;
+            }
+            cr = b == 13;
+            if cr || b == 10 {
+                let text = String::from_utf8(std::mem::take(&mut row))
+                    .map_err(|_| String::from("invalid line"))?;
+                let len = text.len();
+                let number = lines.len() + 1;
+                lines.push(Line {
+                    s: text,
+                    number,
+                    offset,
+                    column: 1,
+                    lazy: false,
+                });
+                offset += len + 1;
+            } else {
+                row.push(b);
+            }
+        }
+        if n == 0 {
+            break;
+        }
+    }
+    Ok(())
+}
+
+struct Engine {
+    doc: Document,
+    options: Options,
+    refs: HashMap<String, (String, String)>,
+    todo: Vec<(usize, Vec<Line>)>,
+    notes: Vec<Vec<Line>>,
+    note_ids: HashMap<String, usize>,
+}
+impl Engine {
+    fn add(&mut self, parent: usize, mut node: Node) -> Result<usize, String> {
+        if self.doc.nodes.len() >= self.options.max_nodes {
+            return Err(String::from("node limit"));
+        }
+        if node.literal.contains('\0') {
+            node.literal = node.literal.replace('\0', "�");
+        }
+        Ok(self.doc.add(parent, node))
+    }
+}

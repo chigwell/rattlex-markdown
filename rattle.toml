@@ -1,0 +1,11 @@
+[package]
+name = "rattlex_markdown"
+version = "0.1.0"
+
+[toolchain]
+path = "../rattlex/rattlex"
+
+[dependencies]
+rattlex_markdown_ast = { git = "https://github.com/chigwell/rattlex-markdown-ast.git", commit = "d33a97f83773a964d87e3b9a54f7c206d2aadd09" }
+rattlex_unicode = { git = "https://github.com/chigwell/rattlex-unicode.git", commit = "ca69afc62f8d3ebb5da8a655b2da04d5b9d03ca6" }
+rattlex_html_entities = { git = "https://github.com/chigwell/rattlex-html-entities.git", commit = "49fb0519f55ed341689dda6cf7649d3b36c7b1fc" }

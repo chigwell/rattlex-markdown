@@ -1,0 +1,86 @@
+//! Document-level transformations run only under the extensions profile.
+use super::*;
+use std::collections::HashSet;
+
+impl Engine {
+    pub(super) fn append_notes(&mut self) -> Result<(), String> {
+        if self.notes.is_empty() {
+            return Ok(());
+        }
+        let list = self.add(0, Node::new("footnotes"))?;
+        let notes = std::mem::take(&mut self.notes);
+        for (i, lines) in notes.iter().enumerate() {
+            let mut node = Node::new("footnote");
+            node.start = i + 1;
+            node.span = range(lines);
+            let id = self.add(list, node)?;
+            self.blocks(id, lines, 1)?;
+        }
+        Ok(())
+    }
+
+    fn heading_text(&self, id: usize) -> String {
+        let mut stack = vec![id];
+        let mut value = String::new();
+        while let Some(idx) = stack.pop() {
+            let node = &self.doc.nodes[idx];
+            match node.kind.as_str() {
+                "text" | "code" | "math" => value.push_str(&node.literal),
+                "softbreak" | "linebreak" => value.push(' '),
+                _ => {}
+            }
+            for &child in node.children.iter().rev() {
+                stack.push(child);
+            }
+        }
+        value
+    }
+
+    pub(super) fn navigation(&mut self) -> Result<(), String> {
+        let mut anchors = HashSet::new();
+        let mut next = HashMap::new();
+        let mut entries = Vec::new();
+        let mut places = Vec::new();
+        for i in 0..self.doc.nodes.len() {
+            if self.doc.nodes[i].kind == "toc" {
+                places.push(i);
+            }
+            if self.doc.nodes[i].kind != "heading" {
+                continue;
+            }
+            let title = self.heading_text(i);
+            let mut base = String::new();
+            for c in rattlex_unicode::case_fold(&title).chars() {
+                if c.is_alphanumeric() || c == '_' || c == '-' {
+                    base.push(c);
+                } else if c.is_whitespace() && !base.ends_with('-') {
+                    base.push('-');
+                }
+            }
+            if base.is_empty() {
+                base.push_str("section");
+            }
+            let mut counter = *next.get(&base).unwrap_or(&0usize);
+            let mut anchor = base.clone();
+            while !anchors.insert(anchor.clone()) {
+                counter += 1;
+                anchor = format!("{}-{}", base, counter);
+            }
+            next.insert(base, counter);
+            self.doc.nodes[i].info = anchor.clone();
+            entries.push((self.doc.nodes[i].level, anchor, title));
+        }
+        for place in places {
+            for (level, anchor, title) in &entries {
+                let mut link = Node::new("link");
+                link.url = format!("#{}", anchor);
+                link.level = *level;
+                let id = self.add(place, link)?;
+                let mut content = Node::new("text");
+                content.literal = title.clone();
+                self.add(id, content)?;
+            }
+        }
+        Ok(())
+    }
+}

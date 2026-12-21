@@ -1,0 +1,17 @@
+module(name = "rxmd_integration", version = "0.1.0")
+
+# BEGIN rpack dependencies
+bazel_dep(name = "rattlex")
+local_path_override(module_name = "rattlex", path = "../../rattlex/rattlex")
+bazel_dep(name = "rattle_json")
+git_override(module_name = "rattle_json", remote = "https://github.com/chigwell/rattle-json.git", commit = "ef1062ef067248bec91e0153b363ba9ac2518121")
+git_override(module_name = "rattlex_html_entities", remote = "https://github.com/chigwell/rattlex-html-entities.git", commit = "49fb0519f55ed341689dda6cf7649d3b36c7b1fc")
+git_override(module_name = "rattlex_html_escape", remote = "https://github.com/chigwell/rattlex-html-escape.git", commit = "9a8338b6bbb88070e6bad71d2de8fd794c532148")
+bazel_dep(name = "rattlex_markdown")
+local_path_override(module_name = "rattlex_markdown", path = "..")
+git_override(module_name = "rattlex_markdown_ast", remote = "https://github.com/chigwell/rattlex-markdown-ast.git", commit = "d33a97f83773a964d87e3b9a54f7c206d2aadd09")
+bazel_dep(name = "rattlex_markdown_html")
+git_override(module_name = "rattlex_markdown_html", remote = "https://github.com/chigwell/rattlex-markdown-html.git", commit = "ff6582b2ed99f5d4c7fbd16b3571c9095bca08ba")
+git_override(module_name = "rattlex_unicode", remote = "https://github.com/chigwell/rattlex-unicode.git", commit = "ca69afc62f8d3ebb5da8a655b2da04d5b9d03ca6")
+git_override(module_name = "rattlex_uri", remote = "https://github.com/chigwell/rattlex-uri.git", commit = "f6de6f75f7d6f62eeaf585f33e6cec79752a933c")
+# END rpack dependencies

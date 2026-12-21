@@ -1,0 +1,14 @@
+load("@rattlex//bazel:rules.bzl", "rattlex_binary")
+
+rattlex_binary(
+    name = "commonmark",
+    root = "main.rt",
+    srcs = ["main.rt"],
+    proved = False,
+    deps = [
+        "@rattlex//library/std",
+        "@rattlex_markdown//:rattlex_markdown",
+        "@rattlex_markdown_html//:rattlex_markdown_html",
+        "@rattle_json//:rattle_json",
+    ],
+)

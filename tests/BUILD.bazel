@@ -1,0 +1,9 @@
+load("@rattlex//bazel:rules.bzl", "rattlex_binary")
+
+rattlex_binary(
+    name = "suite",
+    root = "main.rt",
+    srcs = ["main.rt"],
+    proved = False,
+    deps = ["//:rattlex_markdown", "@rattlex//library/std", "@rattlex_markdown_ast//:rattlex_markdown_ast"],
+)
