@@ -2,7 +2,7 @@
 
 Parse UTF-8 Markdown into an editable [document tree](https://github.com/chigwell/rattlex-markdown-ast) in Rattlex. Use [rxmd](https://github.com/chigwell/rattlex-markdown-cli) to convert files or stdin to HTML and versioned JSON.
 
-**CommonMark 0.31.2 — 652/652 examples** in [library CI](https://github.com/chigwell/rattlex-markdown/actions/workflows/ci.yml) and [CLI CI](https://github.com/chigwell/rattlex-markdown-cli/actions/workflows/ci.yml). The [integration suite](integration/main.rt) compares the exact UTF-8 bytes of each HTML fragment in trusted-input mode. This 0.x runtime preview has partial [formal verification](VERIFICATION.md).
+**CommonMark 0.31.2 — 652/652 examples** in [library CI](https://github.com/chigwell/rattlex-markdown/actions/runs/50890584215) and [CLI CI](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50890591964). The [integration suite](integration/main.rt) compares the exact UTF-8 bytes of each HTML fragment in trusted-input mode. This 0.x runtime preview has partial [formal verification](VERIFICATION.md).
 
 [Download rxmd for Linux x86-64 with AVX2](https://github.com/chigwell/rattlex-markdown-cli/releases/tag/v0.1.4) or install the libraries below. The CLI defaults to escaped HTML and filtered links. Use `--unsafe` only with trusted Markdown.
 
@@ -18,12 +18,70 @@ rxmd --ast README.md
 
 ## Performance
 
-The [benchmark suite](benchmarks/) compares five native Markdown CLIs on
-40 files. The [30 independent inputs](benchmarks/independent/) include six
-real documents, mixed technical writing, code, Unicode and parser stress
-cases. The original ten also run through Python-Markdown, markdown-it and
-PHP League CommonMark. The [current report on main](https://github.com/chigwell/rattlex-markdown/tree/main/benchmarks)
-lists medians, peak memory, output differences and exclusions.
+[rxmd 0.1.4](https://github.com/chigwell/rattlex-markdown-cli/releases/tag/v0.1.4) had a lower median than cmark 0.31.2 on **10/10 original inputs** and **29/29 comparable independent inputs** in [one native Linux x86-64 run](https://github.com/chigwell/rattlex-markdown/actions/runs/50892652729). The default depth limit rejected the remaining file, a chain of 5,000 quotes. Each comparison uses 21 fresh processes per program and requires identical HTML.
+
+| Group | vs cmark | vs cmark-gfm | vs MD4C | vs pulldown-cmark |
+| --- | ---: | ---: | ---: | ---: |
+| Original ten | 10/10 | 10/10 | 8/8 | 10/10 |
+| Independent documents | 29/29 | 29/29 | 10/17 | 18/24 |
+| All inputs | 39/39 | 39/39 | 18/25 | 28/34 |
+
+Each denominator includes only documents where both programs produced cmark's exact bytes. On the six real documents, the score against cmark was **6/6**. The [complete report](benchmarks/) includes all 40 files, differing outputs, a second Linux host and memory use.
+
+### Independent documents
+
+Median milliseconds per invocation, including startup. **Bold** marks the lowest median with byte-identical HTML. † marks different output, excluded from the win counts.
+
+| Document | Bytes | rxmd 0.1.4 | cmark 0.31.2 | cmark-gfm | MD4C 0.6.0 | pulldown-cmark |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Awesome README | 78,330 | **0.809** | 1.384 | 1.551 | 1.058† | 1.249 |
+| CommonMark spec | 205,025 | **2.396** | 2.754 | 2.925 | 1.776† | 1.885† |
+| Node.js README | 44,010 | 1.322 | 1.463 | 1.591 | 1.012† | **1.251** |
+| pandas README | 3,045 | **0.433** | 0.548 | 0.642 | 0.548 | 0.700 |
+| React changelog | 293,193 | **3.440** | 4.329 | 4.543 | 2.401† | 2.930† |
+| Rust README | 3,304 | **0.461** | 0.554 | 0.653 | 0.554† | 0.704 |
+
+![Median time and ratio to cmark for every independent document.](benchmarks/charts/independent.png)
+
+On the 8,050,073-byte technical document, rxmd took **83.390 ms** and cmark took **109.254 ms**. Pulldown-cmark was faster at **59.990 ms** with identical HTML. MD4C took 56.670 ms with different output. On repeated `*a_ `, increasing the input from 20,000 to 160,000 repetitions changed rxmd's median from **0.901 to 4.248 ms**. See [scaling and depth](benchmarks/#scaling-and-depth).
+
+### Original workloads
+
+| Document | Bytes | rxmd 0.1.4 | cmark 0.31.2 | cmark-gfm | MD4C 0.6.0 | pulldown-cmark |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Guide 128 KiB | 131,072 | **0.831** | 2.405 | 2.693 | 1.244 | 1.699 |
+| Guide 1 MiB | 1,048,576 | **3.710** | 16.353 | 16.903 | 5.915 | 8.561 |
+| README 1 MiB | 1,048,576 | **2.805** | 7.383 | 7.750 | 3.965† | 4.711 |
+| Text 1 MiB | 1,048,576 | **1.253** | 2.885 | 3.110 | 2.362 | 2.513 |
+| Text 4 MiB | 4,194,304 | **3.667** | 9.822 | 10.488 | 7.455 | 7.208 |
+| Text 10 MiB | 10,485,760 | **11.661** | 24.253 | 25.170 | 17.651 | 15.404 |
+| Manual 182 KiB | 186,368 | **1.285** | 2.404 | 2.440 | 1.525† | 1.892 |
+| Varied 1 MiB | 1,048,576 | **3.514** | 18.696 | 17.760 | 5.703 | 8.209 |
+| Nested 1 MiB | 1,048,576 | **7.174** | 37.787 | 45.105 | 11.673 | 18.072 |
+| Images 1 MiB | 1,048,576 | **5.904** | 28.850 | 32.577 | 9.533 | 14.714 |
+
+![Median times for rxmd and cmark on the ten original documents](benchmarks/charts/cmark.png)
+
+### Python, JavaScript and PHP
+
+On the 1 MiB guide, rxmd took **3.710 ms**. Python-Markdown took **215.6×** as long, markdown-it **113.4×** and PHP League CommonMark **148.6×**. Each invocation starts an interpreter, imports the library and converts one file. Reusing a process can change the ratios.
+
+Cells show milliseconds and the ratio to rxmd. ⁎ indicates a missing final newline. † marks other differences. Neither counts towards byte-identical wins.
+
+| Document | rxmd 0.1.4 | Python-Markdown | markdown-it | PHP League CommonMark |
+| --- | ---: | ---: | ---: | ---: |
+| Guide 128 KiB | 0.831 | 125.238⁎ (150.7×) | 175.709 (211.4×) | 101.672 (122.3×) |
+| Guide 1 MiB | 3.710 | 799.727⁎ (215.6×) | 420.808 (113.4×) | 551.452 (148.6×) |
+| README 1 MiB | 2.805 | 548.989† (195.7×) | 385.658 (137.5×) | 225.393† (80.4×) |
+| Text 1 MiB | 1.253 | 200.462⁎ (160.0×) | 108.562 (86.6×) | 41.194 (32.9×) |
+| Text 4 MiB | 3.667 | 678.412⁎ (185.0×) | 196.131 (53.5×) | 132.727 (36.2×) |
+| Text 10 MiB | 11.661 | 1774.033⁎ (152.1×) | 302.425 (25.9×) | 296.707 (25.4×) |
+| Manual 182 KiB | 1.285 | 139.382† (108.5×) | 124.852 (97.2×) | 87.246† (67.9×) |
+| Varied 1 MiB | 3.514 | 921.890⁎ (262.3×) | 399.356 (113.6×) | 525.932 (149.7×) |
+| Nested 1 MiB | 7.174 | 2455.936⁎ (342.3×) | 750.523 (104.6×) | 1416.146† (197.4×) |
+| Images 1 MiB | 5.904 | 3018.937† (511.3×) | 606.177 (102.7×) | 1064.424 (180.3×) |
+
+[Commands, versions and raw samples](benchmarks/) · [Independent corpus](benchmarks/independent/)
 
 ## Use the library
 
