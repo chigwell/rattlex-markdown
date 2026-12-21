@@ -1,6 +1,6 @@
-# Verification of Rattlex Markdown 0.1.1
+# Verification of Rattlex Markdown 0.1.2
 
-The [CLI workflow](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50843809716) builds the runtime executable and a separate `//:rxmd.proved` binary with AnTT contract checks. The latter target includes JSON export only. Its current contracts permit I/O. A successful build does not establish equivalence with the entire grammar.
+The [CLI workflow](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50852563484) builds the runtime executable and a separate `//:rxmd.proved` binary with AnTT contract checks. The latter target includes JSON export only. Its current contracts permit I/O. A successful build does not establish equivalence with the entire grammar.
 
 ## Checked functions and open work
 
@@ -20,12 +20,12 @@ tree, AnTT and x86 model. Links refer to development branches.
 | [HTML](https://github.com/chigwell/rattlex-markdown-html/tree/main/verify) | Escape selection, heading digit and destination selection given a policy decision | Whole traversal, context propagation, filtering, escaping and byte-level renderer semantics |
 | [CLI](https://github.com/chigwell/rattlex-markdown-cli/tree/main/verify) | Resolving HTML and URI flags and rejecting incompatible outputs | Argument decoding, I/O errors, temporary storage, replacement semantics and the linked binary |
 
-See the [locked dependencies](https://github.com/chigwell/rattlex-markdown-cli/blob/v0.1.1/rattle.lock) and [JSON verification notes](https://github.com/chigwell/rattle-json/blob/main/docs/VERIFICATION.md). A round-trip proof for the AST remains open.
+See the [locked dependencies](https://github.com/chigwell/rattlex-markdown-cli/blob/v0.1.2/rattle.lock) and [JSON verification notes](https://github.com/chigwell/rattle-json/blob/main/docs/VERIFICATION.md). A round-trip proof for the AST remains open.
 
 ## Runtime checks
 
-- [Parser CI](https://github.com/chigwell/rattlex-markdown/actions/runs/50843742638) compares all 652 HTML fragments, validates trees and checks that byte-at-a-time, seeded partitions and every single split up to 32 bytes preserve the same AST in both storage modes. The GFM subset has its own checks.
-- [CLI CI](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50843809716) invokes the executable 652 times. The checker rejects a missing file, an extra space and a newline added to the empty example. Additional tests exercise invalid UTF-8, output collisions, temporary-file failures and stdout write errors.
+- [Parser CI](https://github.com/chigwell/rattlex-markdown/actions/runs/50852439199) compares all 652 HTML fragments, validates trees and checks that byte-at-a-time, seeded partitions and every single split up to 32 bytes preserve the same AST in both storage modes. It also compares event output with tree rendering in trusted and safe modes. The GFM subset has its own checks.
+- [CLI CI](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50852563484) checks all 652 examples with both executables and compares their JSON trees byte for byte. The checker rejects a missing file, an extra space and a newline added to the empty example. Additional tests exercise invalid UTF-8, output collisions, temporary-file failures and stdout write errors.
 - [Structural regressions](tests/stress.rt) cover short nodes, late definitions, unmatched brackets, long emphasis runs and a large paragraph. [Measurements](benchmarks/) describe a separate set of workloads. None of these samples bounds worst-case memory or time.
 
 ## Stable release requirements

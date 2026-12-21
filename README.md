@@ -2,11 +2,11 @@
 
 Parse UTF-8 Markdown into an editable [document tree](https://github.com/chigwell/rattlex-markdown-ast) in Rattlex. Use [rxmd](https://github.com/chigwell/rattlex-markdown-cli) to convert files or stdin to HTML and versioned JSON.
 
-**CommonMark 0.31.2 — 652/652 examples** in [library CI](https://github.com/chigwell/rattlex-markdown/actions/runs/50843742638) and [CLI CI](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50843809716). The [integration suite](integration/main.rt) compares the exact UTF-8 bytes of each HTML fragment in trusted-input mode. This 0.x runtime preview has partial [formal verification](VERIFICATION.md).
+**CommonMark 0.31.2 — 652/652 examples** in [library CI](https://github.com/chigwell/rattlex-markdown/actions/runs/50852439199) and [CLI CI](https://github.com/chigwell/rattlex-markdown-cli/actions/runs/50852563484). The [integration suite](integration/main.rt) compares the exact UTF-8 bytes of each HTML fragment in trusted-input mode. This 0.x runtime preview has partial [formal verification](VERIFICATION.md).
 
-[Download rxmd for Linux x86-64 with AVX2](https://github.com/chigwell/rattlex-markdown-cli/releases/tag/v0.1.1) or install the libraries below. The CLI defaults to escaped HTML and filtered links. Use `--unsafe` only with trusted Markdown.
+[Download rxmd for Linux x86-64 with AVX2](https://github.com/chigwell/rattlex-markdown-cli/releases/tag/v0.1.2) or install the libraries below. The CLI defaults to escaped HTML and filtered links. Use `--unsafe` only with trusted Markdown.
 
-## Run rxmd 0.1.1
+## Run rxmd 0.1.2
 
 ```sh
 rxmd README.md > README.html
@@ -18,47 +18,40 @@ rxmd --ast README.md
 
 ## Performance
 
-[rxmd 0.1.1](https://github.com/chigwell/rattlex-markdown-cli/releases/tag/v0.1.1) rendered **4 MiB of plain text in 6 ms**. cmark 0.31.2 took 10 ms. On the 1 MiB guide with links, code and multilingual text, cmark finished in 17 ms and rxmd took 21 ms.
+[rxmd 0.1.2](https://github.com/chigwell/rattlex-markdown-cli/releases/tag/v0.1.2) converted the 1 MiB guide to HTML in **4.043 ms**. The previous release took 25.836 ms on the same machine. The new path can render text, links, emphasis and code without allocating a tree node for each inline element.
 
-[One Linux runner](https://github.com/chigwell/rattlex-markdown/actions/runs/50846081655) ran each command 11 times with one CPU and 4 GiB of memory. Times are medians in milliseconds, including process startup and I/O. Lower is faster. Each chart panel has its own scale.
+On [one Linux x86-64 runner](https://github.com/chigwell/rattlex-markdown/actions/runs/50855141316), rxmd beat cmark 0.31.2 on **all six original inputs** and **eight of ten** with the additional workloads. The manual and image-heavy document took longer than with both cmark and rxmd 0.1.1.
 
-![Median CLI time for rxmd and cmark on four inputs](benchmarks/charts/cmark.png)
+![Time per conversion for both rxmd versions and cmark. Ratios above one favor rxmd 0.1.2.](benchmarks/charts/cmark.png)
 
-| CLI | Guide 128 KiB | Guide 1 MiB | README 1 MiB | Text 1 MiB | Text 4 MiB | Text 10 MiB |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **rxmd 0.1.1** | **4** | **21** | **10** | **2** | **6** | **20** |
-| cmark 0.31.2 | 3 | 17 | 8 | 3 | 10 | 27 |
-| cmark 0.30.2 | 3 | 19 | 9 | 3 | 11 | 28 |
-| cmark-gfm | 3 | 21 | 8 | 3 | 11 | 28 |
-| MD4C 0.6.0 | 1 | 6 | different HTML | 2 | 8 | 19 |
-| pulldown-cmark | 2 | 9 | 5 | 3 | 8 | 17 |
-| Python-Markdown* | 133 | — | — | 208 | — | — |
-| markdown-it | 194 | — | — | 119 | — | — |
-| league/commonmark | 114 | — | — | 59 | — | — |
+### Native CLI times
 
-*Python-Markdown omitted the final newline on both inputs. Dashes mark unmeasured cases. MD4C produced different README bytes. All other reported times correspond to byte-identical HTML.*
+Median milliseconds for 21 fresh processes per cell, including startup, stdin and HTML output to `/dev/null`. **Bold** marks the shortest time among byte-identical outputs. The first six rows are the original suite.
 
-### CLI startup and conversion
+| Input | rxmd 0.1.2 | rxmd 0.1.1 | cmark 0.31.2 | cmark 0.30.2 | cmark-gfm | MD4C 0.6.0 | pulldown-cmark |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Guide 128 KiB | **1.238** | 4.222 | 3.214 | 3.528 | 3.985 | 1.554 | 2.492 |
+| Guide 1 MiB | **4.043** | 25.836 | 25.164 | 27.361 | 37.122 | 6.523 | 11.765 |
+| README 1 MiB | **6.604** | 13.086 | 9.926 | 10.517 | 11.569 | — | 6.908 |
+| Text 1 MiB | **2.206** | 2.847 | 4.250 | 4.417 | 4.732 | 3.207 | 3.696 |
+| Text 4 MiB | **6.122** | 8.585 | 15.130 | 15.792 | 16.571 | 10.179 | 10.339 |
+| Text 10 MiB | **17.427** | 24.705 | 37.733 | 39.264 | 40.316 | 23.489 | 20.493 |
+| Manual 182 KiB | 4.828 | 4.649 | 3.167 | 3.288 | 3.387 | — | **2.668** |
+| Varied 1 MiB | **3.985** | 26.472 | 28.161 | 35.192 | 40.726 | 6.585 | 11.418 |
+| Nested 1 MiB | 38.750 | 75.754 | 49.297 | 57.016 | 93.361 | **12.368** | 24.139 |
+| Images 1 MiB | 53.666 | 52.204 | 39.281 | 46.821 | 71.126 | **10.370** | 20.086 |
 
-On the 128 KiB guide the Python-Markdown CLI took 133 ms and rxmd took 4 ms, about **33×** apart. This includes interpreter startup. A long-running application can see a different ratio.
+MD4C produced different HTML for the README and manual (—). On the eight matching inputs, rxmd was faster six times. MD4C was **3.13× faster on nested markup** and **5.18× faster on images**. Both cmark and rxmd ran with `--unsafe` on trusted input, with extensions off. These results apply to CLI conversion on this machine. Safe mode, JSON export and long-running library use can give different rankings.
 
-![Median time for a single conversion with rxmd, cmark, PHP, Python and JavaScript](benchmarks/charts/cli.png)
-
-### Native engines
-
-The geometric mean of cmark 0.31.2 time divided by rxmd time was **1.50×** across three plain text inputs and **1.09×** across all six. Each input has equal weight. The timer resolution was 1 ms, so small differences on short runs warrant caution. The plain text scanner handles simple ASCII paragraphs. Rich markup uses the general parser.
-
-![Native CLI medians for mixed markup and plain text](benchmarks/charts/native.png)
-
-The largest stress test matched cmark on **512 MiB** of text in 1.10 s with 1,325,604 KiB peak RSS. See [raw timings, memory, versions and reproduction steps](benchmarks/).
+[Raw samples, memory, additional CLIs and reproduction steps](benchmarks/)
 
 ## Use the library
 
 Install [Rattlex v0.0.1](https://github.com/chigwell/rattlex#install-a-release) on x86-64 Linux with AVX2. In an existing [rpack](https://github.com/chigwell/rpack) project, add the parser and renderer.
 
 ```sh
-rpack add rattlex_markdown --git https://github.com/chigwell/rattlex-markdown.git --version '^0.1.1'
-rpack add rattlex_markdown_html --git https://github.com/chigwell/rattlex-markdown-html.git --version '^0.1.1'
+rpack add rattlex_markdown --git https://github.com/chigwell/rattlex-markdown.git --version '^0.1.2'
+rpack add rattlex_markdown_html --git https://github.com/chigwell/rattlex-markdown-html.git --version '^0.1.2'
 ```
 
 Add `@rattlex_markdown//:rattlex_markdown` and `@rattlex_markdown_html//:rattlex_markdown_html` to the consumer's Bazel dependencies. The current consumer needs `proved = False`.
@@ -104,8 +97,7 @@ The parser borrows text from ordinary paragraphs and headings. For lists,
 quotes and fences it can reuse the block tree while skipping inline nodes.
 For nesting and late references the ordinary tokenizer can feed the same
 sink. Images, GFM and extensions can require the full tree. The sink
-buffers output privately, so a retry cannot
-duplicate a prefix on stdout. Conversion still waits for EOF. Use `finish()`
+buffers output privately, so a retry cannot duplicate a prefix on stdout. Conversion still waits for EOF. Use `finish()`
 to obtain editable nodes and source positions.
 
 ## Limits and extensions
